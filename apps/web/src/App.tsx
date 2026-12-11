@@ -61,9 +61,6 @@ export function App() {
               {item.label}
             </span>
           ))}
-          <NavLink to="/projects" className="nav-cta">
-            Open projects
-          </NavLink>
         </nav>
       </header>
       <Routes>

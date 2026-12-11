@@ -322,15 +322,6 @@ a {
   color: var(--color-bone-white);
 }
 
-.landing-health {
-  grid-template-columns: 1fr;
-  padding-top: 0;
-}
-
-.button-row .nav-link {
-  padding: 14.4px 8px;
-}
-
 /* ——— Panels / lists (float on void — no cards) ——— */
 
 .panel {
