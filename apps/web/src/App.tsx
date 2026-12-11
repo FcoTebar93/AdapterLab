@@ -12,11 +12,26 @@ const upcoming = [
   { to: '/deployments', label: 'Deployments' },
 ] as const;
 
+function BrandMark() {
+  return (
+    <svg className="brand-mark" viewBox="0 0 14 14" aria-hidden="true">
+      <defs>
+        <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#8052ff" />
+          <stop offset="100%" stopColor="#15846e" />
+        </linearGradient>
+      </defs>
+      <path fill="url(#brandGrad)" d="M7 0 L14 12 H0 Z" />
+    </svg>
+  );
+}
+
 export function App() {
   return (
     <div className="shell">
       <header className="topbar">
         <NavLink to="/" className="brand">
+          <BrandMark />
           AdapterLab
         </NavLink>
         <nav className="nav" aria-label="Primary">
@@ -46,6 +61,9 @@ export function App() {
               {item.label}
             </span>
           ))}
+          <NavLink to="/projects" className="nav-cta">
+            Open projects
+          </NavLink>
         </nav>
       </header>
       <Routes>

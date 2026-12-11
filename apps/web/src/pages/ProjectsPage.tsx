@@ -145,7 +145,12 @@ export function ProjectsPage() {
                     {selected && <span className="badge status-ok">Selected</span>}
                   </div>
                   <div className="entity-actions">
-                    <button type="button" onClick={() => void onSelect(project.id)} disabled={selected}>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => void onSelect(project.id)}
+                      disabled={selected}
+                    >
                       Select
                     </button>
                     <button

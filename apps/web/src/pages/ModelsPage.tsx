@@ -101,6 +101,7 @@ export function ModelsPage() {
             </button>
             <button
               type="button"
+              className="ghost"
               disabled={busy || !query.trim()}
               onClick={() => void onResolve(query.trim(), revision)}
             >
@@ -145,6 +146,7 @@ export function ModelsPage() {
                 </div>
                 <button
                   type="button"
+                  className="ghost"
                   disabled={busy}
                   onClick={() => void onResolve(hit.modelId, revision)}
                 >
