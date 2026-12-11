@@ -5,43 +5,32 @@ type Node = {
   y: number;
   baseX: number;
   baseY: number;
-  layer: number;
+  z: number;
   radius: number;
   phase: number;
-  activation: number;
+  color: string;
 };
 
 type Edge = {
   from: number;
   to: number;
   width: number;
-  hue: number;
-};
-
-type Pulse = {
-  edge: number;
-  t: number;
+  phase: number;
   speed: number;
+  duty: number;
   color: string;
+  depth: number;
 };
 
-const COLORS = {
-  iris: '#8052ff',
-  saffron: '#ffb829',
-  verdant: '#15846e',
-  magenta: '#c44dff',
-  blue: '#3d8bff',
-  cyan: '#5ef0c8',
+type NebulaBlob = {
+  nx: number;
+  ny: number;
+  radius: number;
+  color: string;
+  phase: number;
 };
 
-const PULSE_COLORS = [
-  COLORS.iris,
-  COLORS.saffron,
-  COLORS.verdant,
-  COLORS.magenta,
-  COLORS.blue,
-  COLORS.cyan,
-];
+const PALETTE = ['#8052ff', '#ffb829', '#15846e', '#c44dff', '#3d8bff', '#5ef0c8', '#a78bfa'];
 
 function hash(n: number): number {
   const x = Math.sin(n * 127.1) * 43758.5453;
@@ -58,62 +47,142 @@ function rgba(hex: string, a: number): string {
   return `rgba(${r},${g},${b},${a})`;
 }
 
-function buildNetwork(width: number, height: number): { nodes: Node[]; edges: Edge[] } {
-  const layerCounts = [5, 9, 12, 9, 4];
-  const nodes: Node[] = [];
-  const padX = width * 0.08;
-  const usableW = width - padX * 2;
-  const padY = height * 0.12;
-  const usableH = height - padY * 2;
+function inBrain(nx: number, ny: number): boolean {
+  const x = (nx - 0.5) * 2.15;
+  const y = (ny - 0.48) * 2.35;
 
-  for (let layer = 0; layer < layerCounts.length; layer += 1) {
-    const count = layerCounts[layer]!;
-    const x = padX + (layer / (layerCounts.length - 1)) * usableW;
-    for (let i = 0; i < count; i += 1) {
-      const t = count === 1 ? 0.5 : i / (count - 1);
-      const y = padY + t * usableH;
-      const jitterX = (hash(layer * 40 + i * 7) - 0.5) * width * 0.018;
-      const jitterY = (hash(layer * 55 + i * 11) - 0.5) * height * 0.02;
-      const seed = layer * 100 + i;
-      nodes.push({
-        x: 0,
-        y: 0,
-        baseX: x + jitterX,
-        baseY: y + jitterY,
-        layer,
-        radius: layer === 0 || layer === layerCounts.length - 1 ? 5.5 : 4 + hash(seed) * 2.2,
-        phase: hash(seed * 3.1) * Math.PI * 2,
-        activation: 0,
+  const left = Math.exp(-((x + 0.38) ** 2) / 0.52 - ((y - 0.05) ** 2) / 0.72);
+  const right = Math.exp(-((x - 0.38) ** 2) / 0.52 - ((y - 0.05) ** 2) / 0.72);
+  const stem = Math.exp(-(x ** 2) / 0.28 - ((y + 0.42) ** 2) / 0.48);
+  const cortex = Math.exp(-(x ** 2) / 0.95 - ((y - 0.35) ** 2) / 0.55);
+  const sulci = 0.07 * Math.sin(x * 9 + y * 4) * Math.sin(y * 7 - x * 3);
+  return left + right + stem * 0.85 + cortex * 0.55 + sulci > 0.4;
+}
+
+function screenPos(
+  nx: number,
+  ny: number,
+  z: number,
+  width: number,
+  height: number,
+  t: number,
+  phase: number,
+) {
+  const cx = width * 0.52;
+  const cy = height * 0.5;
+  const scale = Math.min(width, height) * (0.78 + z * 0.28);
+  // Keep drift small so packing stays collision-free
+  const parallax = 1.2 + z * 2.4;
+  const x = cx + (nx - 0.5) * scale * 1.05 + Math.sin(t * (0.2 + z * 0.25) + phase) * parallax;
+  const y =
+    cy + (ny - 0.5) * scale * 0.9 + Math.cos(t * (0.18 + z * 0.22) + phase * 1.3) * parallax * 0.75;
+  return { x, y };
+}
+
+function buildScene(width: number, height: number) {
+  const nodes: Node[] = [];
+  const minSepScreen = Math.max(12, Math.min(width, height) * 0.024);
+  const targetCount = 160;
+
+  let i = 0;
+  while (nodes.length < targetCount && i < 120000) {
+    i += 1;
+    const nx = hash(i * 1.9);
+    const ny = hash(i * 3.7 + 0.2);
+    if (!inBrain(nx, ny)) continue;
+
+    const z = hash(i * 6.1);
+    const radius = (1.35 + hash(i * 5.2) * 1.55) * (0.55 + z * 0.85);
+    const approx = screenPos(nx, ny, z, width, height, 0, 0);
+    // Budget for max parallax so nodes never collide while drifting
+    const driftBudget = 1.2 + z * 2.4;
+
+    let overlaps = false;
+    for (const existing of nodes) {
+      const other = screenPos(existing.baseX, existing.baseY, existing.z, width, height, 0, 0);
+      const otherDrift = 1.2 + existing.z * 2.4;
+      const needed =
+        minSepScreen + radius + existing.radius + driftBudget + otherDrift;
+      if (Math.hypot(approx.x - other.x, approx.y - other.y) < needed) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+
+    nodes.push({
+      x: 0,
+      y: 0,
+      baseX: nx,
+      baseY: ny,
+      z,
+      radius,
+      phase: hash(i) * Math.PI * 2,
+      color: PALETTE[Math.floor(hash(i * 2.4) * PALETTE.length)]!,
+    });
+  }
+
+  nodes.sort((a, b) => a.z - b.z);
+
+  const edges: Edge[] = [];
+  const maxDist = Math.min(width, height) * 0.14;
+  const maxNeighbors = 4;
+  const seen = new Set<string>();
+
+  for (let a = 0; a < nodes.length; a += 1) {
+    const pa = screenPos(nodes[a]!.baseX, nodes[a]!.baseY, nodes[a]!.z, width, height, 0, 0);
+    const distances: { b: number; d: number }[] = [];
+    for (let b = 0; b < nodes.length; b += 1) {
+      if (a === b) continue;
+      if (Math.abs(nodes[a]!.z - nodes[b]!.z) > 0.38) continue;
+      const pb = screenPos(nodes[b]!.baseX, nodes[b]!.baseY, nodes[b]!.z, width, height, 0, 0);
+      const d = Math.hypot(pa.x - pb.x, pa.y - pb.y);
+      if (d < maxDist) distances.push({ b, d });
+    }
+    distances.sort((p, q) => p.d - q.d);
+
+    let added = 0;
+    for (const { b, d } of distances) {
+      if (added >= maxNeighbors) break;
+      const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+      if (seen.has(key)) continue;
+      if (d > maxDist * 0.75 && hash(a * 31 + b * 17) > 0.5) continue;
+      seen.add(key);
+      added += 1;
+      const depth = (nodes[a]!.z + nodes[b]!.z) * 0.5;
+      edges.push({
+        from: a,
+        to: b,
+        width: (0.8 + (1 - d / maxDist) * 1.1) * (0.55 + depth * 0.7),
+        phase: hash(a * 13 + b * 7) * Math.PI * 2,
+        speed: 0.35 + hash(a * 3 + b) * 0.75,
+        duty: 0.16 + hash(a * 19 + b * 23) * 0.38,
+        color: PALETTE[Math.floor(hash(a * 5 + b * 9) * PALETTE.length)]!,
+        depth,
       });
     }
   }
 
-  const edges: Edge[] = [];
-  let edgeId = 0;
-  for (let layer = 0; layer < layerCounts.length - 1; layer += 1) {
-    const fromStart = layerCounts.slice(0, layer).reduce((a, b) => a + b, 0);
-    const toStart = fromStart + layerCounts[layer]!;
-    const fromCount = layerCounts[layer]!;
-    const toCount = layerCounts[layer + 1]!;
-
-    for (let i = 0; i < fromCount; i += 1) {
-      for (let j = 0; j < toCount; j += 1) {
-        // Sparse modern look: keep ~55% of possible edges, denser near diagonal
-        const rowDist = Math.abs(i / Math.max(1, fromCount - 1) - j / Math.max(1, toCount - 1));
-        const keep = hash(edgeId * 1.7 + layer) < 0.42 + (1 - rowDist) * 0.35;
-        edgeId += 1;
-        if (!keep) continue;
-        edges.push({
-          from: fromStart + i,
-          to: toStart + j,
-          width: 0.6 + hash(edgeId * 2.3) * 0.9,
-          hue: Math.floor(hash(edgeId * 4.1) * PULSE_COLORS.length),
-        });
-      }
+  const blobs: NebulaBlob[] = [];
+  for (let b = 0; b < 7; b += 1) {
+    let nx = 0.35 + hash(b * 8.1) * 0.3;
+    let ny = 0.35 + hash(b * 5.4 + 1) * 0.3;
+    let tries = 0;
+    while (!inBrain(nx, ny) && tries < 12) {
+      tries += 1;
+      nx = hash(b * 9.2 + tries) * 0.6 + 0.2;
+      ny = hash(b * 7.7 + tries * 2) * 0.55 + 0.22;
     }
+    blobs.push({
+      nx,
+      ny,
+      radius: Math.min(width, height) * (0.12 + hash(b * 3.2) * 0.16),
+      color: PALETTE[Math.floor(hash(b * 2.8) * PALETTE.length)]!,
+      phase: hash(b * 1.4) * Math.PI * 2,
+    });
   }
 
-  return { nodes, edges };
+  return { nodes, edges, blobs };
 }
 
 type Props = {
@@ -132,10 +201,9 @@ export function ConstellationField({ className }: Props) {
 
     let nodes: Node[] = [];
     let edges: Edge[] = [];
-    let pulses: Pulse[] = [];
+    let blobs: NebulaBlob[] = [];
     let raf = 0;
     let running = true;
-    let spawnAcc = 0;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     function resize() {
@@ -147,10 +215,10 @@ export function ConstellationField({ className }: Props) {
       canvas!.style.width = `${w}px`;
       canvas!.style.height = `${h}px`;
       ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const net = buildNetwork(w, h);
-      nodes = net.nodes;
-      edges = net.edges;
-      pulses = [];
+      const scene = buildScene(w, h);
+      nodes = scene.nodes;
+      edges = scene.edges;
+      blobs = scene.blobs;
     }
 
     resize();
@@ -158,172 +226,105 @@ export function ConstellationField({ className }: Props) {
     if (canvas.parentElement) observer.observe(canvas.parentElement);
 
     const start = performance.now();
-    let last = start;
-
-    function spawnPulses(count: number) {
-      if (edges.length === 0) return;
-      for (let i = 0; i < count; i += 1) {
-        const edge = Math.floor(hash(performance.now() * 0.001 + i * 17.3) * edges.length) % edges.length;
-        const e = edges[edge]!;
-        pulses.push({
-          edge,
-          t: 0,
-          speed: 0.35 + hash(edge * 9.1 + i) * 0.55,
-          color: PULSE_COLORS[e.hue % PULSE_COLORS.length]!,
-        });
-      }
-    }
 
     function frame(now: number) {
       if (!running) return;
       const w = canvas!.clientWidth;
       const h = canvas!.clientHeight;
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
       const t = (now - start) / 1000;
 
       ctx!.clearRect(0, 0, w, h);
 
-      // Soft radial void glow behind the net
-      const glow = ctx!.createRadialGradient(w * 0.55, h * 0.5, 0, w * 0.55, h * 0.5, Math.min(w, h) * 0.55);
-      glow.addColorStop(0, 'rgba(128, 82, 255, 0.07)');
-      glow.addColorStop(0.55, 'rgba(21, 132, 110, 0.03)');
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx!.fillStyle = glow;
+      const voidGlow = ctx!.createRadialGradient(
+        w * 0.52,
+        h * 0.5,
+        0,
+        w * 0.52,
+        h * 0.5,
+        Math.min(w, h) * 0.62,
+      );
+      voidGlow.addColorStop(0, 'rgba(128, 82, 255, 0.07)');
+      voidGlow.addColorStop(0.45, 'rgba(21, 132, 110, 0.035)');
+      voidGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx!.fillStyle = voidGlow;
       ctx!.fillRect(0, 0, w, h);
 
-      // Update node positions (subtle breathing)
-      for (const node of nodes) {
-        node.x = node.baseX + Math.sin(t * 0.55 + node.phase) * 3.5;
-        node.y = node.baseY + Math.cos(t * 0.48 + node.phase * 1.3) * 3;
-        node.activation *= Math.exp(-dt * 3.2);
+      for (const blob of blobs) {
+        const pos = screenPos(blob.nx, blob.ny, 0.25, w, h, t * 0.4, blob.phase);
+        const pulse = 0.85 + 0.15 * Math.sin(t * 0.35 + blob.phase);
+        const r = blob.radius * pulse;
+        const g = ctx!.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, r);
+        g.addColorStop(0, rgba(blob.color, 0.1));
+        g.addColorStop(0.45, rgba(blob.color, 0.04));
+        g.addColorStop(1, rgba(blob.color, 0));
+        ctx!.fillStyle = g;
+        ctx!.beginPath();
+        ctx!.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+        ctx!.fill();
       }
 
-      // Edges
-      for (let i = 0; i < edges.length; i += 1) {
-        const e = edges[i]!;
-        const a = nodes[e.from]!;
-        const b = nodes[e.to]!;
-        const midX = (a.x + b.x) / 2;
-        const midY = (a.y + b.y) / 2 + Math.sin(t * 0.4 + i * 0.15) * 6;
-        const color = PULSE_COLORS[e.hue % PULSE_COLORS.length]!;
-        const energy = Math.max(a.activation, b.activation);
+      for (const node of nodes) {
+        const pos = screenPos(node.baseX, node.baseY, node.z, w, h, t, node.phase);
+        node.x = pos.x;
+        node.y = pos.y;
+      }
+
+      const edgeOrder = edges.slice().sort((a, b) => a.depth - b.depth);
+      for (const edge of edgeOrder) {
+        const a = nodes[edge.from]!;
+        const b = nodes[edge.to]!;
+
+        const cycle = ((t * edge.speed + edge.phase) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+        const u = cycle / (Math.PI * 2);
+        const half = edge.duty * 0.5;
+        const dist = Math.abs(u - 0.5);
+        if (dist > half) continue;
+
+        const lit = 1 - dist / half;
+        const soft = lit * lit * (3 - 2 * lit);
+        const depthFade = 0.35 + edge.depth * 0.65;
 
         ctx!.beginPath();
         ctx!.moveTo(a.x, a.y);
-        ctx!.quadraticCurveTo(midX, midY, b.x, b.y);
-        ctx!.strokeStyle = rgba(color, 0.08 + energy * 0.22);
-        ctx!.lineWidth = e.width;
+        ctx!.lineTo(b.x, b.y);
+        ctx!.strokeStyle = rgba(edge.color, (0.12 + soft * 0.65) * depthFade);
+        ctx!.lineWidth = edge.width * (0.8 + soft * 1.1);
+        ctx!.lineCap = 'round';
+        ctx!.stroke();
+
+        ctx!.beginPath();
+        ctx!.moveTo(a.x, a.y);
+        ctx!.lineTo(b.x, b.y);
+        ctx!.strokeStyle = rgba(edge.color, soft * 0.2 * depthFade);
+        ctx!.lineWidth = edge.width * (2 + soft * 2.6);
         ctx!.stroke();
       }
 
-      // Pulses along edges
-      spawnAcc += dt;
-      if (spawnAcc > 0.12) {
-        spawnAcc = 0;
-        spawnPulses(2 + Math.floor(hash(t * 3) * 3));
-      }
-
-      const nextPulses: Pulse[] = [];
-      for (const pulse of pulses) {
-        pulse.t += dt * pulse.speed;
-        if (pulse.t > 1) {
-          const edge = edges[pulse.edge];
-          if (edge) {
-            nodes[edge.to]!.activation = Math.min(1, nodes[edge.to]!.activation + 0.85);
-            // Cascade: occasionally fire outgoing edges
-            if (hash(pulse.t * 40 + pulse.edge) > 0.55) {
-              for (let i = 0; i < edges.length; i += 1) {
-                if (edges[i]!.from === edge.to && hash(i * 1.9 + t) > 0.72) {
-                  nextPulses.push({
-                    edge: i,
-                    t: 0,
-                    speed: 0.4 + hash(i * 5.2) * 0.5,
-                    color: pulse.color,
-                  });
-                }
-              }
-            }
-          }
-          continue;
-        }
-
-        const e = edges[pulse.edge];
-        if (!e) continue;
-        const a = nodes[e.from]!;
-        const b = nodes[e.to]!;
-        const midX = (a.x + b.x) / 2;
-        const midY = (a.y + b.y) / 2 + Math.sin(t * 0.4 + pulse.edge * 0.15) * 6;
-        const u = pulse.t;
-        // Quadratic bezier point
-        const x = (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * midX + u * u * b.x;
-        const y = (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * midY + u * u * b.y;
-
-        const trail = ctx!.createRadialGradient(x, y, 0, x, y, 10);
-        trail.addColorStop(0, rgba(pulse.color, 0.95));
-        trail.addColorStop(0.4, rgba(pulse.color, 0.35));
-        trail.addColorStop(1, rgba(pulse.color, 0));
-        ctx!.fillStyle = trail;
-        ctx!.beginPath();
-        ctx!.arc(x, y, 10, 0, Math.PI * 2);
-        ctx!.fill();
-
-        ctx!.beginPath();
-        ctx!.arc(x, y, 2.2, 0, Math.PI * 2);
-        ctx!.fillStyle = '#ffffff';
-        ctx!.globalAlpha = 0.9;
-        ctx!.fill();
-        ctx!.globalAlpha = 1;
-
-        nextPulses.push(pulse);
-      }
-      pulses = nextPulses.slice(-120);
-
-      // Nodes
       for (const node of nodes) {
-        const isEdge = node.layer === 0 || node.layer === 4;
-        const color = isEdge ? COLORS.iris : node.layer === 2 ? COLORS.verdant : COLORS.magenta;
-        const pulse = 0.55 + 0.45 * node.activation;
-        const r = node.radius * (1 + node.activation * 0.35);
+        const depthFade = 0.3 + node.z * 0.7;
+        const glow = 0.5 + 0.3 * Math.sin(t * 0.45 + node.phase);
+        const r = node.radius;
 
-        const halo = ctx!.createRadialGradient(node.x, node.y, 0, node.x, node.y, r * 4.5);
-        halo.addColorStop(0, rgba(color, 0.28 * pulse));
-        halo.addColorStop(1, rgba(color, 0));
+        const halo = ctx!.createRadialGradient(node.x, node.y, 0, node.x, node.y, r * (3 + node.z * 2));
+        halo.addColorStop(0, rgba(node.color, 0.2 * glow * depthFade));
+        halo.addColorStop(1, rgba(node.color, 0));
         ctx!.fillStyle = halo;
         ctx!.beginPath();
-        ctx!.arc(node.x, node.y, r * 4.5, 0, Math.PI * 2);
+        ctx!.arc(node.x, node.y, r * (3 + node.z * 2), 0, Math.PI * 2);
         ctx!.fill();
 
         ctx!.beginPath();
         ctx!.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx!.fillStyle = rgba(color, 0.35 + 0.5 * node.activation);
+        ctx!.fillStyle = rgba(node.color, 0.35 * depthFade + 0.25);
         ctx!.fill();
-        ctx!.lineWidth = 1.25;
-        ctx!.strokeStyle = rgba('#ffffff', 0.55 + 0.35 * node.activation);
+        ctx!.lineWidth = 0.8 + node.z * 0.6;
+        ctx!.strokeStyle = rgba('#ffffff', 0.2 + 0.35 * depthFade);
         ctx!.stroke();
-
-        ctx!.beginPath();
-        ctx!.arc(node.x - r * 0.25, node.y - r * 0.25, r * 0.35, 0, Math.PI * 2);
-        ctx!.fillStyle = rgba('#ffffff', 0.35);
-        ctx!.fill();
-      }
-
-      // Ambient micro-nodes
-      for (let i = 0; i < 40; i += 1) {
-        const ax = hash(i * 3.3) * w;
-        const ay = hash(i * 7.1 + 1) * h;
-        const ox = Math.sin(t * 0.3 + i) * 12;
-        const oy = Math.cos(t * 0.25 + i * 1.4) * 10;
-        ctx!.beginPath();
-        ctx!.arc(ax + ox, ay + oy, 1.1, 0, Math.PI * 2);
-        ctx!.fillStyle = rgba(PULSE_COLORS[i % PULSE_COLORS.length]!, 0.22);
-        ctx!.fill();
       }
 
       raf = window.requestAnimationFrame(frame);
     }
 
-    spawnPulses(8);
     raf = window.requestAnimationFrame(frame);
 
     return () => {
