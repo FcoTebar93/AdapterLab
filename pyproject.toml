@@ -4,13 +4,20 @@ version = "0.0.0"
 description = "AdapterLab Python workspace (ML worker + inference runtime)"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+  "adapterlab-worker",
+  "adapterlab-runtime",
+]
 
 [tool.uv.workspace]
 members = [
   "services/ml-worker",
   "services/inference-runtime",
 ]
+
+[tool.uv.sources]
+adapterlab-worker = { workspace = true }
+adapterlab-runtime = { workspace = true }
 
 [dependency-groups]
 dev = [
