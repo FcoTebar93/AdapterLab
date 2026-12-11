@@ -430,7 +430,8 @@ a {
 }
 
 .stack-form input,
-.stack-form textarea {
+.stack-form textarea,
+.stack-form select {
   width: 100%;
   border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.18);
@@ -444,9 +445,28 @@ a {
   outline: none;
 }
 
+.stack-form select option {
+  color: #111;
+  background: #fff;
+}
+
 .stack-form input:focus,
-.stack-form textarea:focus {
+.stack-form textarea:focus,
+.stack-form select:focus {
   border-bottom-color: var(--color-electric-iris);
+}
+
+.code-block {
+  margin: 0;
+  padding: var(--spacing-18) 0;
+  overflow: auto;
+  max-height: 28rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  color: var(--color-silver-mist);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .stack-form input::placeholder,

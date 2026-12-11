@@ -87,11 +87,11 @@ export function ProjectsPage() {
   return (
     <main className="page">
       <section className="hero">
-        <p className="eyebrow">Phase 1</p>
+        <p className="eyebrow">Projects</p>
         <h1>Projects</h1>
         <p className="lede">
-          Create and select a local project. Later phases scope datasets, training runs and adapters
-          to the selected project.
+          Create and select a local project. Datasets and future training runs are scoped to the
+          selected project.
         </p>
       </section>
 

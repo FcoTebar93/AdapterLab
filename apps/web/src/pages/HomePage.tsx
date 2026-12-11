@@ -22,10 +22,10 @@ export function HomePage() {
           <h2>Collective wisdom, local compute.</h2>
         </div>
         <div className="landing-section-stack">
-          <p className="eyebrow">Phase 1</p>
+          <p className="eyebrow">Phase 2</p>
           <p className="lede">
-            Create projects, probe your GPU honestly, and pin immutable model revisions — without
-            downloading weights until you ask.
+            Create projects, pin model revisions, and import immutable JSONL dataset versions —
+            validated locally before any training run exists.
           </p>
         </div>
       </section>

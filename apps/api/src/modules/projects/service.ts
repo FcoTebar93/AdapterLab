@@ -3,9 +3,9 @@ import type {
   Project,
   UpdateProjectRequest,
 } from '@adapterlab/contracts';
-import { asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import type { AppDatabase } from '../../db/client.js';
-import { artifacts, projects, type ProjectRow } from '../../db/schema/index.js';
+import { artifacts, datasets, projects, type ProjectRow } from '../../db/schema/index.js';
 
 function toIso(value: Date): string {
   return value.toISOString();
@@ -142,6 +142,16 @@ export async function deleteProject(db: AppDatabase, id: string): Promise<void> 
   if (Number(artifactStats?.value ?? 0) > 0) {
     throw new ProjectConflictError(
       'Project still owns artifacts. Remove dependent resources before deleting the project.',
+    );
+  }
+
+  const [datasetStats] = await db
+    .select({ value: count() })
+    .from(datasets)
+    .where(and(eq(datasets.projectId, id), isNull(datasets.deletedAt)));
+  if (Number(datasetStats?.value ?? 0) > 0) {
+    throw new ProjectConflictError(
+      'Project still owns datasets. Soft-delete datasets before deleting the project.',
     );
   }
 

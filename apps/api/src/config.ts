@@ -20,6 +20,12 @@ const envSchema = z.object({
     .default('info'),
   ADAPTERLAB_CORS_ORIGIN: z.string().url().default('http://127.0.0.1:5173'),
   ADAPTERLAB_DATA_DIR: z.string().default('~/.adapterlab/data'),
+  ADAPTERLAB_MAX_UPLOAD_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(100 * 1024 * 1024),
+  ADAPTERLAB_MAX_DATASET_ROWS: z.coerce.number().int().positive().default(500_000),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   HF_TOKEN: z.string().optional(),
@@ -32,6 +38,8 @@ export type AppConfig = {
   logLevel: z.infer<typeof envSchema>['ADAPTERLAB_LOG_LEVEL'];
   corsOrigin: string;
   dataDir: string;
+  maxUploadBytes: number;
+  maxDatasetRows: number;
   databaseUrl: string;
   redisUrl: string;
   hfToken: string | null;
@@ -54,6 +62,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     logLevel: data.ADAPTERLAB_LOG_LEVEL,
     corsOrigin: data.ADAPTERLAB_CORS_ORIGIN,
     dataDir: expandHome(data.ADAPTERLAB_DATA_DIR),
+    maxUploadBytes: data.ADAPTERLAB_MAX_UPLOAD_BYTES,
+    maxDatasetRows: data.ADAPTERLAB_MAX_DATASET_ROWS,
     databaseUrl: data.DATABASE_URL,
     redisUrl: data.REDIS_URL,
     hfToken,

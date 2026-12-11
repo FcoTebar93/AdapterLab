@@ -1,11 +1,11 @@
 import { NavLink, Route, Routes } from 'react-router-dom';
+import { DatasetsPage } from './pages/DatasetsPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { HomePage } from './pages/HomePage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 
 const upcoming = [
-  { to: '/datasets', label: 'Datasets' },
   { to: '/training', label: 'Training' },
   { to: '/adapters', label: 'Adapters' },
   { to: '/evaluations', label: 'Evaluations' },
@@ -51,6 +51,12 @@ export function App() {
             Models
           </NavLink>
           <NavLink
+            to="/datasets"
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
+            Datasets
+          </NavLink>
+          <NavLink
             to="/diagnostics"
             className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
           >
@@ -67,6 +73,7 @@ export function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/models" element={<ModelsPage />} />
+        <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<HomePage />} />
       </Routes>

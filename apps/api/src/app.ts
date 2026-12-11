@@ -2,6 +2,7 @@ import cors from '@fastify/cors';
 import sensible from '@fastify/sensible';
 import Fastify from 'fastify';
 import type { AppConfig } from './config.js';
+import { datasetRoutes } from './modules/datasets/routes.js';
 import { modelRoutes } from './modules/models/routes.js';
 import { projectRoutes } from './modules/projects/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
@@ -30,6 +31,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(systemRoutes, { prefix: '/api/v1' });
   await app.register(projectRoutes, { prefix: '/api/v1' });
   await app.register(modelRoutes, { prefix: '/api/v1' });
+  await app.register(datasetRoutes, { prefix: '/api/v1' });
 
   return app;
 }
