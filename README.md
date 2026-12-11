@@ -22,7 +22,7 @@ cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 
 # 2) Install
 pnpm install
-uv sync
+uv sync --all-packages
 
 # 3) Infrastructure (Postgres 16 + Redis 7 on loopback)
 pnpm infra:up

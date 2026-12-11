@@ -13,6 +13,10 @@ members = [
 name = "adapterlab"
 version = "0.0.0"
 source = { virtual = "." }
+dependencies = [
+    { name = "adapterlab-runtime" },
+    { name = "adapterlab-worker" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -21,6 +25,10 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "adapterlab-runtime", editable = "services/inference-runtime" },
+    { name = "adapterlab-worker", editable = "services/ml-worker" },
+]
 
 [package.metadata.requires-dev]
 dev = [
