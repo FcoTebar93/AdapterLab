@@ -1,0 +1,16 @@
+{
+  "name": "@adapterlab/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./eslint.base.js": "./eslint.base.js",
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./prettier.base.json": "./prettier.base.json"
+  },
+  "files": [
+    "eslint.base.js",
+    "tsconfig.base.json",
+    "prettier.base.json"
+  ]
+}

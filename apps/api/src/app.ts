@@ -1,0 +1,35 @@
+import cors from '@fastify/cors';
+import sensible from '@fastify/sensible';
+import Fastify from 'fastify';
+import type { AppConfig } from './config.js';
+import { modelRoutes } from './modules/models/routes.js';
+import { projectRoutes } from './modules/projects/routes.js';
+import { systemRoutes } from './modules/system/routes.js';
+import configPlugin from './plugins/config.js';
+import dbPlugin from './plugins/db.js';
+import redisPlugin from './plugins/redis.js';
+
+export type BuildAppOptions = {
+  config?: AppConfig;
+  logger?: boolean | object;
+};
+
+export async function buildApp(options: BuildAppOptions = {}) {
+  const app = Fastify({
+    logger: options.logger ?? true,
+  });
+
+  await app.register(configPlugin, { config: options.config });
+  await app.register(cors, {
+    origin: app.config.corsOrigin,
+  });
+  await app.register(sensible);
+  await app.register(dbPlugin);
+  await app.register(redisPlugin);
+
+  await app.register(systemRoutes, { prefix: '/api/v1' });
+  await app.register(projectRoutes, { prefix: '/api/v1' });
+  await app.register(modelRoutes, { prefix: '/api/v1' });
+
+  return app;
+}

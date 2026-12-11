@@ -1,0 +1,18 @@
+[project]
+name = "adapterlab-worker"
+version = "0.0.0"
+description = "AdapterLab ML worker (Redis Streams consumer)"
+requires-python = ">=3.12"
+dependencies = [
+  "pydantic>=2.10.6",
+  "pydantic-settings>=2.8.1",
+  "psycopg[binary]>=3.2.5",
+  "redis>=5.2.1",
+]
+
+[project.scripts]
+adapterlab-worker = "adapterlab_worker.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

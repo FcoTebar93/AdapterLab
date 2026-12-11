@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+pnpm-lock.yaml
+uv.lock
+.venv
+apps/web/dist
+apps/api/dist
+packages/*/dist

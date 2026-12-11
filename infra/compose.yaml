@@ -1,0 +1,46 @@
+name: adapterlab
+
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    container_name: adapterlab-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: adapterlab
+      POSTGRES_PASSWORD: adapterlab
+      POSTGRES_DB: adapterlab
+    ports:
+      # Host 15432 avoids common Windows/Hyper-V exclusions on 5432.
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - adapterlab_pg_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U adapterlab -d adapterlab"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7.4.2-alpine
+    container_name: adapterlab-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      # Host 16379 mirrors the Postgres offset pattern for local predictability.
+      - "127.0.0.1:16379:6379"
+    volumes:
+      - adapterlab_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  adapterlab_pg_data:
+    name: adapterlab_pg_data
+  adapterlab_redis_data:
+    name: adapterlab_redis_data

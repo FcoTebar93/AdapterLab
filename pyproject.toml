@@ -1,0 +1,36 @@
+[project]
+name = "adapterlab"
+version = "0.0.0"
+description = "AdapterLab Python workspace (ML worker + inference runtime)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv.workspace]
+members = [
+  "services/ml-worker",
+  "services/inference-runtime",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.5",
+  "ruff>=0.11.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+  "services/ml-worker/tests",
+  "services/inference-runtime/tests",
+]
+pythonpath = [
+  "services/ml-worker/src",
+  "services/inference-runtime/src",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

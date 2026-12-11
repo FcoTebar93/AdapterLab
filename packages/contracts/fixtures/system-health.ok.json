@@ -1,0 +1,16 @@
+{
+  "status": "ok",
+  "service": "api",
+  "checks": {
+    "postgres": {
+      "status": "up",
+      "latencyMs": 1.2,
+      "error": null
+    },
+    "redis": {
+      "status": "up",
+      "latencyMs": 0.8,
+      "error": null
+    }
+  }
+}
