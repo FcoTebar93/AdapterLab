@@ -2,6 +2,7 @@ import { NavLink, Route, Routes } from 'react-router-dom';
 import { DatasetsPage } from './pages/DatasetsPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { HomePage } from './pages/HomePage';
+import { JobsPage } from './pages/JobsPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 
@@ -57,6 +58,12 @@ export function App() {
             Datasets
           </NavLink>
           <NavLink
+            to="/jobs"
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
+            Jobs
+          </NavLink>
+          <NavLink
             to="/diagnostics"
             className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
           >
@@ -74,6 +81,7 @@ export function App() {
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/models" element={<ModelsPage />} />
         <Route path="/datasets" element={<DatasetsPage />} />
+        <Route path="/jobs" element={<JobsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<HomePage />} />
       </Routes>

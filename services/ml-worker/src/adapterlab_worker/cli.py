@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from collections.abc import Sequence
 
@@ -11,13 +12,14 @@ from adapterlab_worker import __version__
 from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.health import run_health_checks
 from adapterlab_worker.heartbeat import post_local_heartbeat
+from adapterlab_worker.queue import run_worker_loop
 from adapterlab_worker.settings import WorkerSettings
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="adapterlab-worker",
-        description="AdapterLab ML worker (Phase 1: health, hardware probe, local heartbeat)",
+        description="AdapterLab ML worker (Phase 3: health, heartbeat, Redis Streams consumer)",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
@@ -34,6 +36,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--heartbeat",
         action="store_true",
         help="Probe hardware and POST a local compute-target heartbeat to the API",
+    )
+    parser.add_argument(
+        "--run",
+        action="store_true",
+        help="Run the Redis Streams consumer loop",
+    )
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="With --run, process at most one poll cycle then exit (useful for tests)",
     )
     return parser
 
@@ -116,13 +128,36 @@ def run_heartbeat() -> int:
     return 0
 
 
+def run_consumer(once: bool = False) -> int:
+    try:
+        settings = load_settings()
+    except ValidationError as exc:
+        print("Invalid worker configuration.", file=sys.stderr)
+        for error in exc.errors():
+            loc = ".".join(str(part) for part in error.get("loc", ())) or "settings"
+            print(f"  - {loc}: {error.get('msg')}", file=sys.stderr)
+        return 1
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    try:
+        return run_worker_loop(settings, once=once)
+    except KeyboardInterrupt:
+        print("Worker stopped.", file=sys.stderr)
+        return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    selected = [args.health_check, args.probe, args.heartbeat]
+    selected = [args.health_check, args.probe, args.heartbeat, args.run]
     if sum(bool(flag) for flag in selected) > 1:
-        parser.error("Choose only one of --health-check, --probe, or --heartbeat")
+        parser.error("Choose only one of --health-check, --probe, --heartbeat, or --run")
+    if args.once and not args.run:
+        parser.error("--once requires --run")
 
     if args.health_check:
         return run_health_check()
@@ -130,11 +165,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_probe()
     if args.heartbeat:
         return run_heartbeat()
+    if args.run:
+        return run_consumer(once=args.once)
 
     parser.print_help()
     print(
-        "\nPhase 1 note: the Redis Streams consumer loop is not implemented yet. "
-        "Use --health-check, --probe or --heartbeat.",
+        "\nPhase 3: use --run to consume Redis Streams jobs.",
         file=sys.stderr,
     )
     return 2

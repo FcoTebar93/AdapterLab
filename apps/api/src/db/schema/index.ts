@@ -16,4 +16,17 @@ export {
   type NewDatasetRow,
   type NewDatasetVersionRow,
 } from './datasets.js';
+export {
+  jobEvents,
+  jobMetrics,
+  jobs,
+  outboxEvents,
+  type JobEventPayload,
+  type JobEventRow,
+  type JobMetricRow,
+  type JobPayload,
+  type JobRow,
+  type NewJobRow,
+  type OutboxEventRow,
+} from './jobs.js';
 export { projects, type NewProjectRow, type ProjectRow } from './projects.js';

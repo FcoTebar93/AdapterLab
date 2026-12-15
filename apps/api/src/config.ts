@@ -26,6 +26,7 @@ const envSchema = z.object({
     .positive()
     .default(100 * 1024 * 1024),
   ADAPTERLAB_MAX_DATASET_ROWS: z.coerce.number().int().positive().default(500_000),
+  ADAPTERLAB_OUTBOX_POLL_MS: z.coerce.number().int().positive().default(1000),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   HF_TOKEN: z.string().optional(),
@@ -40,6 +41,7 @@ export type AppConfig = {
   dataDir: string;
   maxUploadBytes: number;
   maxDatasetRows: number;
+  outboxPollIntervalMs: number;
   databaseUrl: string;
   redisUrl: string;
   hfToken: string | null;
@@ -64,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dataDir: expandHome(data.ADAPTERLAB_DATA_DIR),
     maxUploadBytes: data.ADAPTERLAB_MAX_UPLOAD_BYTES,
     maxDatasetRows: data.ADAPTERLAB_MAX_DATASET_ROWS,
+    outboxPollIntervalMs: data.ADAPTERLAB_OUTBOX_POLL_MS,
     databaseUrl: data.DATABASE_URL,
     redisUrl: data.REDIS_URL,
     hfToken,

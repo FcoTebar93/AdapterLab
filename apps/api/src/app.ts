@@ -3,16 +3,19 @@ import sensible from '@fastify/sensible';
 import Fastify from 'fastify';
 import type { AppConfig } from './config.js';
 import { datasetRoutes } from './modules/datasets/routes.js';
+import { jobRoutes } from './modules/jobs/routes.js';
 import { modelRoutes } from './modules/models/routes.js';
 import { projectRoutes } from './modules/projects/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
 import configPlugin from './plugins/config.js';
 import dbPlugin from './plugins/db.js';
+import outboxPlugin from './plugins/outbox.js';
 import redisPlugin from './plugins/redis.js';
 
 export type BuildAppOptions = {
   config?: AppConfig;
   logger?: boolean | object;
+  enableOutbox?: boolean;
 };
 
 export async function buildApp(options: BuildAppOptions = {}) {
@@ -27,11 +30,15 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(sensible);
   await app.register(dbPlugin);
   await app.register(redisPlugin);
+  if (options.enableOutbox !== false) {
+    await app.register(outboxPlugin);
+  }
 
   await app.register(systemRoutes, { prefix: '/api/v1' });
   await app.register(projectRoutes, { prefix: '/api/v1' });
   await app.register(modelRoutes, { prefix: '/api/v1' });
   await app.register(datasetRoutes, { prefix: '/api/v1' });
+  await app.register(jobRoutes, { prefix: '/api/v1' });
 
   return app;
 }

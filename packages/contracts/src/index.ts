@@ -87,3 +87,24 @@ export {
   type DatasetVersionStatus,
   type UpdateDatasetRequest,
 } from './datasets/dataset.js';
+
+export {
+  JobEventListResponseSchema,
+  JobEventSchema,
+  JobEventTypeSchema,
+  JobKindSchema,
+  JobListResponseSchema,
+  JobMetricSchema,
+  JobSchema,
+  JobStatusSchema,
+  JobStreamMessageSchema,
+  type Job,
+  type JobEvent,
+  type JobEventListResponse,
+  type JobEventType,
+  type JobKind,
+  type JobListResponse,
+  type JobMetric,
+  type JobStatus,
+  type JobStreamMessage,
+} from './jobs/job.js';

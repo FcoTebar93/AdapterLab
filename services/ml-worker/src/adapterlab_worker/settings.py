@@ -21,6 +21,8 @@ class WorkerSettings(BaseSettings):
     redis_url: str = Field(alias="REDIS_URL")
     data_dir: Path = Field(default=Path("~/.adapterlab/data"), alias="ADAPTERLAB_DATA_DIR")
     api_base_url: str = Field(default="http://127.0.0.1:8787", alias="ADAPTERLAB_API_BASE_URL")
+    worker_id: str | None = Field(default=None, alias="ADAPTERLAB_WORKER_ID")
+    job_lease_seconds: int = Field(default=30, alias="ADAPTERLAB_JOB_LEASE_SECONDS", ge=5, le=3600)
 
     @field_validator("data_dir", mode="before")
     @classmethod
