@@ -30,3 +30,18 @@ export {
   type OutboxEventRow,
 } from './jobs.js';
 export { projects, type NewProjectRow, type ProjectRow } from './projects.js';
+export {
+  adapterVersions,
+  adapters,
+  trainingRuns,
+  type AdapterArtifactManifest,
+  type AdapterRow,
+  type AdapterTrainingManifest,
+  type AdapterVersionRow,
+  type NewAdapterRow,
+  type NewAdapterVersionRow,
+  type NewTrainingRunRow,
+  type TrainingEnvironment,
+  type TrainingRunConfig,
+  type TrainingRunRow,
+} from './training.js';

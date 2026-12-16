@@ -102,17 +102,28 @@ def process_message(
             return
 
         try:
-            update_job_status(
-                conn,
-                claimed.id,
-                "FAILED",
-                error_code="UNSUPPORTED_JOB_KIND",
-                error_message=(
-                    f"No executor registered for job kind {claimed.kind}. "
-                    "Training and other real job kinds are not implemented yet."
-                ),
-                worker_id=worker_id,
-            )
+            if claimed.kind == "TRAINING":
+                from adapterlab_worker.training import execute_training_job
+
+                execute_training_job(
+                    conn,
+                    settings,
+                    job_id=claimed.id,
+                    worker_id=worker_id,
+                    payload=claimed.payload_json,
+                )
+            else:
+                update_job_status(
+                    conn,
+                    claimed.id,
+                    "FAILED",
+                    error_code="UNSUPPORTED_JOB_KIND",
+                    error_message=(
+                        f"No executor registered for job kind {claimed.kind}. "
+                        "Evaluation/deployment executors arrive in later phases."
+                    ),
+                    worker_id=worker_id,
+                )
             client.xack(STREAM, GROUP, message_id)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Job %s failed", claimed.id)

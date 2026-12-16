@@ -5,9 +5,9 @@ import { HomePage } from './pages/HomePage';
 import { JobsPage } from './pages/JobsPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
+import { TrainingPage } from './pages/TrainingPage';
 
 const upcoming = [
-  { to: '/training', label: 'Training' },
   { to: '/adapters', label: 'Adapters' },
   { to: '/evaluations', label: 'Evaluations' },
   { to: '/deployments', label: 'Deployments' },
@@ -64,6 +64,12 @@ export function App() {
             Jobs
           </NavLink>
           <NavLink
+            to="/training"
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
+            Training
+          </NavLink>
+          <NavLink
             to="/diagnostics"
             className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
           >
@@ -82,6 +88,7 @@ export function App() {
         <Route path="/models" element={<ModelsPage />} />
         <Route path="/datasets" element={<DatasetsPage />} />
         <Route path="/jobs" element={<JobsPage />} />
+        <Route path="/training" element={<TrainingPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<HomePage />} />
       </Routes>

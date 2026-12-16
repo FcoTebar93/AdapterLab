@@ -7,6 +7,7 @@ import { jobRoutes } from './modules/jobs/routes.js';
 import { modelRoutes } from './modules/models/routes.js';
 import { projectRoutes } from './modules/projects/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
+import { trainingRoutes } from './modules/training/routes.js';
 import configPlugin from './plugins/config.js';
 import dbPlugin from './plugins/db.js';
 import outboxPlugin from './plugins/outbox.js';
@@ -39,6 +40,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(modelRoutes, { prefix: '/api/v1' });
   await app.register(datasetRoutes, { prefix: '/api/v1' });
   await app.register(jobRoutes, { prefix: '/api/v1' });
+  await app.register(trainingRoutes, { prefix: '/api/v1' });
 
   return app;
 }
