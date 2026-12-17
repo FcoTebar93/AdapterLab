@@ -28,6 +28,7 @@ export const SystemHealthResponseSchema = Type.Object(
       },
       { additionalProperties: false },
     ),
+    warnings: Type.Optional(Type.Array(Type.String())),
   },
   { additionalProperties: false },
 );

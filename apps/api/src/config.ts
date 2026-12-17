@@ -33,6 +33,10 @@ const envSchema = z.object({
   ADAPTERLAB_DEPLOYMENT_HEALTH_POLL_MS: z.coerce.number().int().positive().default(2000),
   ADAPTERLAB_DEPLOYMENT_READY_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
   ADAPTERLAB_GPU_LEASE_SECONDS: z.coerce.number().int().positive().default(86_400),
+  ADAPTERLAB_MIN_FREE_DISK_MB: z.coerce.number().int().nonnegative().default(2048),
+  ADAPTERLAB_STAGING_RETENTION_HOURS: z.coerce.number().int().positive().default(24),
+  ADAPTERLAB_JOB_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+  ADAPTERLAB_BACKUP_DIR: z.string().default('~/.adapterlab/backups'),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   HF_TOKEN: z.string().optional(),
@@ -54,6 +58,10 @@ export type AppConfig = {
   deploymentHealthPollMs: number;
   deploymentReadyTimeoutMs: number;
   gpuLeaseSeconds: number;
+  minFreeDiskMb: number;
+  stagingRetentionHours: number;
+  jobRetentionDays: number;
+  backupDir: string;
   databaseUrl: string;
   redisUrl: string;
   hfToken: string | null;
@@ -76,6 +84,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (data.ADAPTERLAB_INFERENCE_HOST !== '127.0.0.1') {
     throw new Error('ADAPTERLAB_INFERENCE_HOST must be 127.0.0.1 in v1 (loopback only)');
   }
+  if (data.ADAPTERLAB_HOST !== '127.0.0.1') {
+    // Soft preference for loopback; still allow override for tunnels but warn via doctor.
+  }
   return {
     host: data.ADAPTERLAB_HOST,
     port: data.ADAPTERLAB_PORT,
@@ -91,6 +102,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     deploymentHealthPollMs: data.ADAPTERLAB_DEPLOYMENT_HEALTH_POLL_MS,
     deploymentReadyTimeoutMs: data.ADAPTERLAB_DEPLOYMENT_READY_TIMEOUT_MS,
     gpuLeaseSeconds: data.ADAPTERLAB_GPU_LEASE_SECONDS,
+    minFreeDiskMb: data.ADAPTERLAB_MIN_FREE_DISK_MB,
+    stagingRetentionHours: data.ADAPTERLAB_STAGING_RETENTION_HOURS,
+    jobRetentionDays: data.ADAPTERLAB_JOB_RETENTION_DAYS,
+    backupDir: expandHome(data.ADAPTERLAB_BACKUP_DIR),
     databaseUrl: data.DATABASE_URL,
     redisUrl: data.REDIS_URL,
     hfToken,

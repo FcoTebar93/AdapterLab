@@ -22,6 +22,8 @@
     "infra:ps": "docker compose -f infra/compose.yaml ps",
     "doctor": "node scripts/doctor.mjs",
     "dev:up": "node scripts/dev-up.mjs",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/restore.mjs",
     "db:generate": "pnpm --filter @adapterlab/api db:generate",
     "db:migrate": "pnpm --filter @adapterlab/api db:migrate",
     "test:py": "uv run pytest",

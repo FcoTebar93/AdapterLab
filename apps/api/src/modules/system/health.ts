@@ -5,6 +5,7 @@ import {
 } from '@adapterlab/contracts';
 import { Redis } from 'ioredis';
 import type { FastifyInstance } from 'fastify';
+import { getDiskStatus } from './disk.js';
 
 async function checkPostgres(app: FastifyInstance): Promise<DependencyCheck> {
   const started = performance.now();
@@ -57,11 +58,21 @@ async function checkRedis(app: FastifyInstance): Promise<DependencyCheck> {
 }
 
 export async function getSystemHealth(app: FastifyInstance): Promise<SystemHealthResponse> {
-  const [postgres, redis] = await Promise.all([checkPostgres(app), checkRedis(app)]);
+  const [postgres, redis, disk] = await Promise.all([
+    checkPostgres(app),
+    checkRedis(app),
+    getDiskStatus(app.config.dataDir, app.config.minFreeDiskMb),
+  ]);
   const checks = { postgres, redis };
+  const warnings = disk.warning ? [disk.message] : [];
+  let status = aggregateHealthStatus(checks);
+  if (status === 'ok' && disk.warning) {
+    status = 'degraded';
+  }
   return {
-    status: aggregateHealthStatus(checks),
+    status,
     service: 'api',
     checks,
+    warnings,
   };
 }

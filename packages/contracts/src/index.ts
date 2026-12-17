@@ -9,6 +9,15 @@ export {
 } from './system/health.js';
 
 export {
+  CleanupRequestSchema,
+  CleanupResultSchema,
+  DiskStatusSchema,
+  type CleanupRequest,
+  type CleanupResult,
+  type DiskStatus,
+} from './system/maintenance.js';
+
+export {
   ComputeTargetSummarySchema,
   EngineCapabilitySchema,
   GpuDeviceSchema,
