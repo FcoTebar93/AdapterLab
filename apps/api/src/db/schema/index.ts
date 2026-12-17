@@ -52,3 +52,10 @@ export {
   type EvaluationSummary,
   type NewEvaluationRunRow,
 } from './evaluations.js';
+export {
+  deployments,
+  type DeploymentConfig,
+  type DeploymentHealth,
+  type DeploymentRow,
+  type NewDeploymentRow,
+} from './deployments.js';

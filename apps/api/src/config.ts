@@ -27,6 +27,12 @@ const envSchema = z.object({
     .default(100 * 1024 * 1024),
   ADAPTERLAB_MAX_DATASET_ROWS: z.coerce.number().int().positive().default(500_000),
   ADAPTERLAB_OUTBOX_POLL_MS: z.coerce.number().int().positive().default(1000),
+  ADAPTERLAB_INFERENCE_HOST: z.string().default('127.0.0.1'),
+  ADAPTERLAB_INFERENCE_PORT_START: z.coerce.number().int().min(1024).max(65535).default(18080),
+  ADAPTERLAB_INFERENCE_PORT_END: z.coerce.number().int().min(1024).max(65535).default(18100),
+  ADAPTERLAB_DEPLOYMENT_HEALTH_POLL_MS: z.coerce.number().int().positive().default(2000),
+  ADAPTERLAB_DEPLOYMENT_READY_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+  ADAPTERLAB_GPU_LEASE_SECONDS: z.coerce.number().int().positive().default(86_400),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
   HF_TOKEN: z.string().optional(),
@@ -42,6 +48,12 @@ export type AppConfig = {
   maxUploadBytes: number;
   maxDatasetRows: number;
   outboxPollIntervalMs: number;
+  inferenceHost: string;
+  inferencePortStart: number;
+  inferencePortEnd: number;
+  deploymentHealthPollMs: number;
+  deploymentReadyTimeoutMs: number;
+  gpuLeaseSeconds: number;
   databaseUrl: string;
   redisUrl: string;
   hfToken: string | null;
@@ -58,6 +70,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const data = parsed.data;
   const hfToken = data.HF_TOKEN?.trim() || data.HUGGING_FACE_HUB_TOKEN?.trim() || null;
+  if (data.ADAPTERLAB_INFERENCE_PORT_END < data.ADAPTERLAB_INFERENCE_PORT_START) {
+    throw new Error('ADAPTERLAB_INFERENCE_PORT_END must be >= ADAPTERLAB_INFERENCE_PORT_START');
+  }
+  if (data.ADAPTERLAB_INFERENCE_HOST !== '127.0.0.1') {
+    throw new Error('ADAPTERLAB_INFERENCE_HOST must be 127.0.0.1 in v1 (loopback only)');
+  }
   return {
     host: data.ADAPTERLAB_HOST,
     port: data.ADAPTERLAB_PORT,
@@ -67,6 +85,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxUploadBytes: data.ADAPTERLAB_MAX_UPLOAD_BYTES,
     maxDatasetRows: data.ADAPTERLAB_MAX_DATASET_ROWS,
     outboxPollIntervalMs: data.ADAPTERLAB_OUTBOX_POLL_MS,
+    inferenceHost: data.ADAPTERLAB_INFERENCE_HOST,
+    inferencePortStart: data.ADAPTERLAB_INFERENCE_PORT_START,
+    inferencePortEnd: data.ADAPTERLAB_INFERENCE_PORT_END,
+    deploymentHealthPollMs: data.ADAPTERLAB_DEPLOYMENT_HEALTH_POLL_MS,
+    deploymentReadyTimeoutMs: data.ADAPTERLAB_DEPLOYMENT_READY_TIMEOUT_MS,
+    gpuLeaseSeconds: data.ADAPTERLAB_GPU_LEASE_SECONDS,
     databaseUrl: data.DATABASE_URL,
     redisUrl: data.REDIS_URL,
     hfToken,

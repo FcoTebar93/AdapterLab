@@ -1,6 +1,7 @@
 import { NavLink, Route, Routes } from 'react-router-dom';
 import { AdaptersPage } from './pages/AdaptersPage';
 import { DatasetsPage } from './pages/DatasetsPage';
+import { DeploymentsPage } from './pages/DeploymentsPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { EvaluationsPage } from './pages/EvaluationsPage';
 import { HomePage } from './pages/HomePage';
@@ -8,8 +9,6 @@ import { JobsPage } from './pages/JobsPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TrainingPage } from './pages/TrainingPage';
-
-const upcoming = [{ to: '/deployments', label: 'Deployments' }] as const;
 
 function BrandMark() {
   return (
@@ -80,16 +79,17 @@ export function App() {
             Evaluations
           </NavLink>
           <NavLink
+            to="/deployments"
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
+            Deployments
+          </NavLink>
+          <NavLink
             to="/diagnostics"
             className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
           >
             Diagnostics
           </NavLink>
-          {upcoming.map((item) => (
-            <span key={item.to} className="nav-link disabled" title="Coming in a later phase">
-              {item.label}
-            </span>
-          ))}
         </nav>
       </header>
       <Routes>
@@ -101,6 +101,7 @@ export function App() {
         <Route path="/training" element={<TrainingPage />} />
         <Route path="/adapters" element={<AdaptersPage />} />
         <Route path="/evaluations" element={<EvaluationsPage />} />
+        <Route path="/deployments" element={<DeploymentsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<HomePage />} />
       </Routes>

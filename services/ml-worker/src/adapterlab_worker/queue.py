@@ -122,16 +122,20 @@ def process_message(
                     worker_id=worker_id,
                     payload=claimed.payload_json,
                 )
+            elif claimed.kind in {"DEPLOYMENT_START", "DEPLOYMENT_STOP"}:
+                # Node deployment supervisor owns inference process lifecycle.
+                logger.info(
+                    "Job %s (%s) is supervised by the API process; acknowledging without execution",
+                    claimed.id,
+                    claimed.kind,
+                )
             else:
                 update_job_status(
                     conn,
                     claimed.id,
                     "FAILED",
                     error_code="UNSUPPORTED_JOB_KIND",
-                    error_message=(
-                        f"No executor registered for job kind {claimed.kind}. "
-                        "Deployment executors arrive in later phases."
-                    ),
+                    error_message=f"No executor registered for job kind {claimed.kind}.",
                     worker_id=worker_id,
                 )
             client.xack(STREAM, GROUP, message_id)

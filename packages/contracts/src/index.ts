@@ -192,3 +192,28 @@ export {
   type EvaluationRunStatus,
   type EvaluationSummary,
 } from './evaluations/evaluation.js';
+
+export {
+  CreateDeploymentRequestSchema,
+  DeploymentChatRequestSchema,
+  DeploymentChatResponseSchema,
+  DeploymentChatMessageSchema,
+  DeploymentConfigSchema,
+  DeploymentHealthSchema,
+  DeploymentListResponseSchema,
+  DeploymentRuntimeSchema,
+  DeploymentSchema,
+  DeploymentStartJobSpecSchema,
+  DeploymentStatusSchema,
+  type CreateDeploymentRequest,
+  type Deployment,
+  type DeploymentChatMessage,
+  type DeploymentChatRequest,
+  type DeploymentChatResponse,
+  type DeploymentConfig,
+  type DeploymentHealth,
+  type DeploymentListResponse,
+  type DeploymentRuntime,
+  type DeploymentStartJobSpec,
+  type DeploymentStatus,
+} from './deployments/deployment.js';

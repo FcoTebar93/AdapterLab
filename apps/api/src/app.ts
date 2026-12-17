@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import type { AppConfig } from './config.js';
 import { adapterRoutes } from './modules/adapters/routes.js';
 import { datasetRoutes } from './modules/datasets/routes.js';
+import { deploymentRoutes } from './modules/deployments/routes.js';
 import { evaluationRoutes } from './modules/evaluations/routes.js';
 import { jobRoutes } from './modules/jobs/routes.js';
 import { modelRoutes } from './modules/models/routes.js';
@@ -12,6 +13,7 @@ import { systemRoutes } from './modules/system/routes.js';
 import { trainingRoutes } from './modules/training/routes.js';
 import configPlugin from './plugins/config.js';
 import dbPlugin from './plugins/db.js';
+import deploymentsPlugin from './plugins/deployments.js';
 import outboxPlugin from './plugins/outbox.js';
 import redisPlugin from './plugins/redis.js';
 
@@ -19,6 +21,7 @@ export type BuildAppOptions = {
   config?: AppConfig;
   logger?: boolean | object;
   enableOutbox?: boolean;
+  enableDeploymentSupervisor?: boolean;
 };
 
 export async function buildApp(options: BuildAppOptions = {}) {
@@ -36,6 +39,9 @@ export async function buildApp(options: BuildAppOptions = {}) {
   if (options.enableOutbox !== false) {
     await app.register(outboxPlugin);
   }
+  if (options.enableDeploymentSupervisor !== false) {
+    await app.register(deploymentsPlugin);
+  }
 
   await app.register(systemRoutes, { prefix: '/api/v1' });
   await app.register(projectRoutes, { prefix: '/api/v1' });
@@ -45,6 +51,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(trainingRoutes, { prefix: '/api/v1' });
   await app.register(adapterRoutes, { prefix: '/api/v1' });
   await app.register(evaluationRoutes, { prefix: '/api/v1' });
+  await app.register(deploymentRoutes, { prefix: '/api/v1' });
 
   return app;
 }

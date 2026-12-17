@@ -22,10 +22,10 @@ export function HomePage() {
           <h2>Collective wisdom, local compute.</h2>
         </div>
         <div className="landing-section-stack">
-          <p className="eyebrow">Phase 7</p>
+          <p className="eyebrow">Phase 8</p>
           <p className="lede">
-            Train LoRA / QLoRA adapters, export PEFT bundles, and compare base vs adapter on
-            immutable evaluation datasets — without inventing quality scores.
+            Train, evaluate, and deploy adapters to a loopback Transformers + PEFT endpoint with
+            health checks, GPU lease, and a local playground.
           </p>
         </div>
       </section>

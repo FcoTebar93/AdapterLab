@@ -18,6 +18,7 @@ from adapterlab_worker.db import (
     update_job_status,
     update_training_run,
 )
+from adapterlab_worker.gpu_lease import GpuLeaseError, acquire_gpu_lease, release_gpu_lease
 from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.settings import WorkerSettings
 from adapterlab_worker.training.artifacts import write_adapterlab_manifest
@@ -139,6 +140,28 @@ def execute_training_job(
         update_job_status(conn, job_id, "CANCELLED", worker_id=worker_id)
         return
 
+    try:
+        acquire_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+    except GpuLeaseError as exc:
+        message = str(exc)
+        update_training_run(
+            conn,
+            spec.training_run_id,
+            status="FAILED",
+            failure_code="GPU_LEASE_HELD",
+            failure_message=message,
+            finished=True,
+        )
+        update_job_status(
+            conn,
+            job_id,
+            "FAILED",
+            error_code="GPU_LEASE_HELD",
+            error_message=message,
+            worker_id=worker_id,
+        )
+        return
+
     staging_root = settings.data_dir / "staging" / "training" / spec.training_run_id
     if staging_root.exists():
         shutil.rmtree(staging_root, ignore_errors=True)
@@ -188,77 +211,91 @@ def execute_training_job(
             worker_id=worker_id,
         )
         shutil.rmtree(staging_root, ignore_errors=True)
+        try:
+            release_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+        except GpuLeaseError:
+            logger.warning("Failed to release GPU lease after training error", exc_info=True)
         return
 
     if result.cancelled or is_cancel_requested(conn, job_id):
         update_training_run(conn, spec.training_run_id, status="CANCELLED", finished=True)
         update_job_status(conn, job_id, "CANCELLED", worker_id=worker_id)
         shutil.rmtree(staging_root, ignore_errors=True)
+        try:
+            release_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+        except GpuLeaseError:
+            logger.warning("Failed to release GPU lease after cancel", exc_info=True)
         return
 
     update_job_status(conn, job_id, "FINALIZING", worker_id=worker_id, heartbeat=True)
     update_training_run(conn, spec.training_run_id, status="FINALIZING", environment=environment)
     append_event(conn, job_id, "LOG", {"message": "Finalizing adapter artifacts"})
 
-    manifest = write_adapterlab_manifest(
-        result.adapter_dir,
-        training_run_id=spec.training_run_id,
-        base_model=spec.base_model,
-        dataset=spec.dataset,
-        config=spec.config.model_dump(by_alias=True),
-        peft_config=result.peft_config,
-        environment=environment,
-    )
+    try:
+        manifest = write_adapterlab_manifest(
+            result.adapter_dir,
+            training_run_id=spec.training_run_id,
+            base_model=spec.base_model,
+            dataset=spec.dataset,
+            config=spec.config.model_dump(by_alias=True),
+            peft_config=result.peft_config,
+            environment=environment,
+        )
 
-    adapter_version = register_adapter_version(
-        conn,
-        project_id=spec.project_id,
-        training_run_id=spec.training_run_id,
-        adapter_name=spec.config.adapter_name,
-        base_model_id=str(spec.base_model["id"]),
-        peft_config=result.peft_config,
-        training_manifest={
-            "trainingRunId": spec.training_run_id,
-            "datasetVersionId": spec.dataset["datasetVersionId"],
-            "datasetFingerprint": spec.dataset["contentFingerprint"],
-            "baseModelId": spec.base_model["id"],
-            "baseModelRevision": spec.base_model["revision"],
-            "seed": spec.config.seed,
-            "resolvedConfig": spec.config.model_dump(by_alias=True),
-            "quantization": resolved_quant,
-            "environment": environment,
-            "softwareVersions": {
-                "python": environment.get("pythonVersion"),
-                "torch": environment.get("torchVersion"),
-                "transformers": environment.get("transformersVersion"),
-                "peft": environment.get("peftVersion"),
-                "trl": environment.get("trlVersion"),
-                "bitsandbytes": environment.get("bitsandbytesVersion"),
+        adapter_version = register_adapter_version(
+            conn,
+            project_id=spec.project_id,
+            training_run_id=spec.training_run_id,
+            adapter_name=spec.config.adapter_name,
+            base_model_id=str(spec.base_model["id"]),
+            peft_config=result.peft_config,
+            training_manifest={
+                "trainingRunId": spec.training_run_id,
+                "datasetVersionId": spec.dataset["datasetVersionId"],
+                "datasetFingerprint": spec.dataset["contentFingerprint"],
+                "baseModelId": spec.base_model["id"],
+                "baseModelRevision": spec.base_model["revision"],
+                "seed": spec.config.seed,
+                "resolvedConfig": spec.config.model_dump(by_alias=True),
+                "quantization": resolved_quant,
+                "environment": environment,
+                "softwareVersions": {
+                    "python": environment.get("pythonVersion"),
+                    "torch": environment.get("torchVersion"),
+                    "transformers": environment.get("transformersVersion"),
+                    "peft": environment.get("peftVersion"),
+                    "trl": environment.get("trlVersion"),
+                    "bitsandbytes": environment.get("bitsandbytesVersion"),
+                },
             },
-        },
-        artifact_files=manifest["files"],
-        total_bytes=int(manifest["totalBytes"]),
-        staging_adapter_dir=result.adapter_dir,
-        data_dir=settings.data_dir,
-    )
+            artifact_files=manifest["files"],
+            total_bytes=int(manifest["totalBytes"]),
+            staging_adapter_dir=result.adapter_dir,
+            data_dir=settings.data_dir,
+        )
 
-    append_event(
-        conn,
-        job_id,
-        "ARTIFACT_CREATED",
-        {
-            "adapterId": adapter_version["adapter_id"],
-            "adapterVersionId": adapter_version["adapter_version_id"],
-            "versionNumber": adapter_version["version_number"],
-            "totalBytes": adapter_version["total_bytes"],
-            "quantization": resolved_quant,
-        },
-    )
+        append_event(
+            conn,
+            job_id,
+            "ARTIFACT_CREATED",
+            {
+                "adapterId": adapter_version["adapter_id"],
+                "adapterVersionId": adapter_version["adapter_version_id"],
+                "versionNumber": adapter_version["version_number"],
+                "totalBytes": adapter_version["total_bytes"],
+                "quantization": resolved_quant,
+            },
+        )
 
-    for key, value in result.metrics.items():
-        append_metric(conn, job_id, key, float(value), step=None)
+        for key, value in result.metrics.items():
+            append_metric(conn, job_id, key, float(value), step=None)
 
-    update_training_run(conn, spec.training_run_id, status="SUCCEEDED", finished=True)
-    update_job_status(conn, job_id, "SUCCEEDED", worker_id=worker_id)
-    append_event(conn, job_id, "LOG", {"message": "Training succeeded"})
-    shutil.rmtree(staging_root, ignore_errors=True)
+        update_training_run(conn, spec.training_run_id, status="SUCCEEDED", finished=True)
+        update_job_status(conn, job_id, "SUCCEEDED", worker_id=worker_id)
+        append_event(conn, job_id, "LOG", {"message": "Training succeeded"})
+    finally:
+        shutil.rmtree(staging_root, ignore_errors=True)
+        try:
+            release_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+        except GpuLeaseError:
+            logger.warning("Failed to release GPU lease after training", exc_info=True)
