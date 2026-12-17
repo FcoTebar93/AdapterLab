@@ -22,6 +22,7 @@ from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.settings import WorkerSettings
 from adapterlab_worker.training.artifacts import write_adapterlab_manifest
 from adapterlab_worker.training.engine import TransformersPeftSftEngine
+from adapterlab_worker.training.quantization import probe_bitsandbytes
 
 logger = logging.getLogger(__name__)
 
@@ -39,17 +40,29 @@ def _environment_snapshot() -> dict[str, Any]:
     hw = probe_hardware()
     devices = hw.get("cuda", {}).get("devices") or []
     gpu_name = devices[0].get("name") if devices else None
+    gpu_memory_mb = devices[0].get("totalMemoryMb") if devices else None
+    bnb = probe_bitsandbytes()
     return {
         "pythonVersion": sys.version.split()[0],
         "torchVersion": _package_version("torch"),
         "transformersVersion": _package_version("transformers"),
         "peftVersion": _package_version("peft"),
         "trlVersion": _package_version("trl"),
+        "bitsandbytesVersion": bnb.version,
         "cudaAvailable": bool(hw.get("cuda", {}).get("available")),
         "gpuName": gpu_name,
+        "gpuMemoryMb": gpu_memory_mb,
         "workerVersion": _package_version("adapterlab-worker") or "0.0.0",
         "os": platform.platform(),
+        "hardware": hw,
     }
+
+
+def _classify_training_error(exc: Exception) -> tuple[str, str]:
+    message = str(exc)[:1000]
+    if message.startswith("TRAINING_OOM:") or "out of memory" in message.lower():
+        return "TRAINING_OOM", message.removeprefix("TRAINING_OOM:").strip() or message
+    return "TRAINING_EXCEPTION", message
 
 
 def execute_training_job(
@@ -79,16 +92,24 @@ def execute_training_job(
         {"message": "Training preflight started", "environment": environment},
     )
 
-    validation = engine.validate(spec, cuda_available=bool(environment["cudaAvailable"]))
+    gpu_memory = environment.get("gpuMemoryMb")
+    gpu_memory_mb = float(gpu_memory) if isinstance(gpu_memory, (int, float)) else None
+    validation = engine.validate(
+        spec,
+        cuda_available=bool(environment["cudaAvailable"]),
+        gpu_memory_mb=gpu_memory_mb,
+        parameter_count=None,
+    )
     for warning in validation.warnings:
         append_event(conn, job_id, "WARNING", {"message": warning})
     if not validation.ok:
         message = "; ".join(validation.errors)
+        failure_code = validation.error_code or "PREFLIGHT_FAILED"
         update_training_run(
             conn,
             spec.training_run_id,
             status="FAILED",
-            failure_code="PREFLIGHT_FAILED",
+            failure_code=failure_code,
             failure_message=message,
             finished=True,
         )
@@ -96,11 +117,22 @@ def execute_training_job(
             conn,
             job_id,
             "FAILED",
-            error_code="PREFLIGHT_FAILED",
+            error_code=failure_code,
             error_message=message,
             worker_id=worker_id,
         )
         return
+
+    resolved_quant = validation.resolved_quantization or {
+        "mode": spec.config.quantization.mode,
+        "computeDtype": spec.config.quantization.compute_dtype,
+        "doubleQuant": spec.config.quantization.double_quant,
+    }
+    environment = {
+        **environment,
+        "quantization": resolved_quant,
+    }
+    update_training_run(conn, spec.training_run_id, status="PREPARING", environment=environment)
 
     if is_cancel_requested(conn, job_id):
         update_training_run(conn, spec.training_run_id, status="CANCELLED", finished=True)
@@ -134,15 +166,16 @@ def execute_training_job(
             cancel_check=cancel_check,
             on_progress=on_progress,
             on_metric=on_metric,
+            resolved_quantization=resolved_quant,
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("Training job %s failed", job_id)
-        message = str(exc)[:1000]
+        error_code, message = _classify_training_error(exc)
         update_training_run(
             conn,
             spec.training_run_id,
             status="FAILED",
-            failure_code="TRAINING_EXCEPTION",
+            failure_code=error_code,
             failure_message=message,
             finished=True,
         )
@@ -150,7 +183,7 @@ def execute_training_job(
             conn,
             job_id,
             "FAILED",
-            error_code="TRAINING_EXCEPTION",
+            error_code=error_code,
             error_message=message,
             worker_id=worker_id,
         )
@@ -164,7 +197,7 @@ def execute_training_job(
         return
 
     update_job_status(conn, job_id, "FINALIZING", worker_id=worker_id, heartbeat=True)
-    update_training_run(conn, spec.training_run_id, status="FINALIZING")
+    update_training_run(conn, spec.training_run_id, status="FINALIZING", environment=environment)
     append_event(conn, job_id, "LOG", {"message": "Finalizing adapter artifacts"})
 
     manifest = write_adapterlab_manifest(
@@ -192,6 +225,7 @@ def execute_training_job(
             "baseModelRevision": spec.base_model["revision"],
             "seed": spec.config.seed,
             "resolvedConfig": spec.config.model_dump(by_alias=True),
+            "quantization": resolved_quant,
             "environment": environment,
             "softwareVersions": {
                 "python": environment.get("pythonVersion"),
@@ -199,6 +233,7 @@ def execute_training_job(
                 "transformers": environment.get("transformersVersion"),
                 "peft": environment.get("peftVersion"),
                 "trl": environment.get("trlVersion"),
+                "bitsandbytes": environment.get("bitsandbytesVersion"),
             },
         },
         artifact_files=manifest["files"],
@@ -216,6 +251,7 @@ def execute_training_job(
             "adapterVersionId": adapter_version["adapter_version_id"],
             "versionNumber": adapter_version["version_number"],
             "totalBytes": adapter_version["total_bytes"],
+            "quantization": resolved_quant,
         },
     )
 

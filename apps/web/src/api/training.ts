@@ -1,5 +1,7 @@
 import type {
   CreateTrainingRunRequest,
+  QuantizationMode,
+  QloraCapabilityResponse,
   TrainingPresetCatalog,
   TrainingRun,
   TrainingRunListResponse,
@@ -9,6 +11,20 @@ import { apiFetch } from './client';
 export async function listTrainingPresets(signal?: AbortSignal): Promise<TrainingPresetCatalog['items']> {
   const response = await apiFetch<TrainingPresetCatalog>('/api/v1/training/presets', { signal });
   return response.items;
+}
+
+export async function fetchQloraCapability(
+  modelId: string,
+  quantizationMode: QuantizationMode = '4BIT_NF4',
+  signal?: AbortSignal,
+): Promise<QloraCapabilityResponse> {
+  const params = new URLSearchParams({
+    modelId,
+    quantizationMode,
+  });
+  return apiFetch<QloraCapabilityResponse>(`/api/v1/training/qlora-capability?${params}`, {
+    signal,
+  });
 }
 
 export async function listTrainingRuns(

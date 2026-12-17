@@ -21,6 +21,8 @@ import {
   type TrainingRunRow,
 } from '../../db/schema/index.js';
 import { lookupSupportedModel } from '../models/registry.js';
+import { getLocalComputeTarget, parseStoredHardware } from '../system/compute-targets.js';
+import { evaluateQloraCapability } from './qlora-capability.js';
 import { resolveTrainingConfig } from './presets.js';
 
 function toIso(value: Date | null | undefined): string | null {
@@ -120,13 +122,6 @@ export async function createTrainingRun(
     throw new TrainingValidationError('Adapter name is required');
   }
 
-  let config;
-  try {
-    config = resolveTrainingConfig({ ...input, name, adapterName });
-  } catch (error) {
-    throw new TrainingValidationError(error instanceof Error ? error.message : String(error));
-  }
-
   const [model] = await db
     .select()
     .from(baseModels)
@@ -136,7 +131,7 @@ export async function createTrainingRun(
     throw new TrainingValidationError(`Base model not found: ${input.baseModelId}`);
   }
   if (model.provider !== 'HUGGING_FACE') {
-    throw new TrainingValidationError('Only Hugging Face base models are supported in Phase 4');
+    throw new TrainingValidationError('Only Hugging Face base models are supported');
   }
 
   const support = lookupSupportedModel(model.modelId);
@@ -144,6 +139,31 @@ export async function createTrainingRun(
     throw new TrainingValidationError(
       `Model ${model.modelId} is not on the supported SFT+LoRA registry`,
     );
+  }
+
+  const quantizationMode = input.quantizationMode ?? 'NONE';
+  const localTarget = await getLocalComputeTarget(db);
+  const hardware = localTarget ? parseStoredHardware(localTarget.capabilitiesJson) : null;
+  const qlora = evaluateQloraCapability({
+    modelId: model.modelId,
+    hardware,
+    quantizationMode,
+  });
+  if (quantizationMode === '4BIT_NF4' && !qlora.available) {
+    throw new TrainingValidationError(`QLoRA unavailable (${qlora.code}): ${qlora.message}`);
+  }
+
+  let config;
+  try {
+    config = resolveTrainingConfig(
+      { ...input, name, adapterName, quantizationMode },
+      {
+        computeDtype: qlora.recommendedComputeDtype,
+        doubleQuant: qlora.doubleQuant,
+      },
+    );
+  } catch (error) {
+    throw new TrainingValidationError(error instanceof Error ? error.message : String(error));
   }
 
   const [version] = await db

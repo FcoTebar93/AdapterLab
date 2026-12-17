@@ -12,17 +12,24 @@ describe('training presets', () => {
     }
   });
 
-  it('rejects QLoRA in Phase 4', () => {
-    expect(() =>
-      resolveTrainingConfig({
+  it('resolves QLoRA with compute dtype and double quant', () => {
+    const config = resolveTrainingConfig(
+      {
         name: 'run',
         adapterName: 'adapter',
         baseModelId: 'm',
         datasetVersionId: 'd',
         preset: 'QUICK',
         quantizationMode: '4BIT_NF4',
-      }),
-    ).toThrow(/Phase 4/);
+      },
+      { computeDtype: 'bfloat16', doubleQuant: true },
+    );
+    expect(config.quantizationMode).toBe('4BIT_NF4');
+    expect(config.quantization.mode).toBe('4BIT_NF4');
+    expect(config.quantization.computeDtype).toBe('bfloat16');
+    expect(config.quantization.doubleQuant).toBe(true);
+    expect(config.adapterMethod).toBe('LORA');
+    expect(Value.Check(TrainingRunConfigSchema, config)).toBe(true);
   });
 
   it('applies CUSTOM overrides on the Quick baseline', () => {

@@ -62,10 +62,16 @@ export type TrainingEnvironment = {
   transformersVersion: string | null;
   peftVersion: string | null;
   trlVersion: string | null;
+  bitsandbytesVersion: string | null;
   cudaAvailable: boolean;
   gpuName: string | null;
   workerVersion: string | null;
   os: string | null;
+  quantization?: {
+    mode: 'NONE' | '4BIT_NF4';
+    computeDtype: string | null;
+    doubleQuant: boolean | null;
+  };
 };
 
 export const trainingRuns = pgTable(

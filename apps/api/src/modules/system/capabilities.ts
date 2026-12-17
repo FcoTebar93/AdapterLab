@@ -32,11 +32,15 @@ function buildEngineNotes(hardware: SystemCapabilitiesResponse['hardware']): Eng
     {
       id: 'qlora_bnb_4bit',
       label: 'QLoRA (bitsandbytes 4-bit NF4)',
-      available: Boolean(cudaAvailable && torchAvailable),
-      notes: cudaAvailable
-        ? 'CUDA visible — QLoRA can be offered after Phase 5 wiring.'
-        : (hardware?.cuda.reasonUnavailable ??
-          'CUDA is not available, so QLoRA cannot run on this machine.'),
+      available: Boolean(cudaAvailable && torchAvailable && hardware?.os.platform.toLowerCase() !== 'darwin'),
+      notes: !torchAvailable
+        ? (offlineReason ?? 'PyTorch is required for QLoRA.')
+        : hardware?.os.platform.toLowerCase() === 'darwin'
+          ? 'QLoRA is not supported on macOS in AdapterLab v1.'
+          : cudaAvailable
+            ? 'CUDA visible — QLoRA (4BIT_NF4) is available for registry-approved models when bitsandbytes is installed in the worker.'
+            : (hardware?.cuda.reasonUnavailable ??
+              'CUDA is not available, so QLoRA cannot run on this machine.'),
     },
     {
       id: 'local_transformers_inference',

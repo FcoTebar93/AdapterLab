@@ -1,11 +1,15 @@
 import {
   CreateTrainingRunRequestSchema,
+  QloraCapabilityResponseSchema,
   TrainingPresetCatalogSchema,
   TrainingRunListResponseSchema,
   TrainingRunSchema,
+  type QuantizationMode,
 } from '@adapterlab/contracts';
 import type { FastifyPluginAsync } from 'fastify';
 import { RequestValidationError, parseWithSchema } from '../../lib/validate.js';
+import { getLocalComputeTarget, parseStoredHardware } from '../system/compute-targets.js';
+import { evaluateQloraCapability } from './qlora-capability.js';
 import { listPresetCatalog } from './presets.js';
 import {
   TrainingNotFoundError,
@@ -26,6 +30,37 @@ export const trainingRoutes: FastifyPluginAsync = async (app) => {
       },
     },
     async () => ({ items: listPresetCatalog() }),
+  );
+
+  app.get(
+    '/training/qlora-capability',
+    {
+      schema: {
+        response: {
+          200: QloraCapabilityResponseSchema,
+        },
+      },
+    },
+    async (request) => {
+      const query = request.query as { modelId?: string; quantizationMode?: string };
+      const modelId = query.modelId?.trim();
+      if (!modelId) {
+        throw app.httpErrors.badRequest('modelId query parameter is required');
+      }
+      const quantizationMode = (query.quantizationMode === '4BIT_NF4' ? '4BIT_NF4' : 'NONE') as QuantizationMode;
+      const localTarget = await getLocalComputeTarget(app.drizzle);
+      const hardware = localTarget ? parseStoredHardware(localTarget.capabilitiesJson) : null;
+      const verdict = evaluateQloraCapability({ modelId, hardware, quantizationMode });
+      return {
+        quantizationMode,
+        available: verdict.available,
+        code: verdict.code,
+        message: verdict.message,
+        recommendedComputeDtype: verdict.recommendedComputeDtype,
+        doubleQuant: verdict.doubleQuant,
+        modelId,
+      };
+    },
   );
 
   app.get(
@@ -89,7 +124,13 @@ export const trainingRoutes: FastifyPluginAsync = async (app) => {
 };
 
 function mapTrainingError(
-  app: { httpErrors: { badRequest: (m: string) => Error; notFound: (m: string) => Error; conflict: (m: string) => Error } },
+  app: {
+    httpErrors: {
+      badRequest: (m: string) => Error;
+      notFound: (m: string) => Error;
+      conflict: (m: string) => Error;
+    };
+  },
   error: unknown,
 ): never {
   if (error instanceof RequestValidationError || error instanceof TrainingValidationError) {

@@ -3,6 +3,8 @@ import type {
   Dataset,
   DatasetVersion,
   JobEvent,
+  QuantizationMode,
+  QloraCapabilityResponse,
   TrainingPreset,
   TrainingRun,
 } from '@adapterlab/contracts';
@@ -11,7 +13,23 @@ import { listDatasetVersions, listDatasets } from '../api/datasets';
 import { cancelJob, listJobEvents, openJobEventStream } from '../api/jobs';
 import { listResolvedModels } from '../api/models';
 import { getSelectedProjectId, listProjects } from '../api/projects';
-import { createTrainingRun, listTrainingPresets, listTrainingRuns } from '../api/training';
+import {
+  createTrainingRun,
+  fetchQloraCapability,
+  listTrainingPresets,
+  listTrainingRuns,
+} from '../api/training';
+
+function failureKindLabel(code: string | null): string | null {
+  if (!code) return null;
+  if (code === 'QLORA_UNAVAILABLE' || code === 'CUDA_REQUIRED' || code === 'BNB_UNAVAILABLE') {
+    return 'QLoRA unavailable (capability/preflight) — not a training OOM';
+  }
+  if (code === 'TRAINING_OOM') {
+    return 'Training-time CUDA out of memory';
+  }
+  return null;
+}
 
 export function TrainingPage() {
   const [projectId, setProjectId] = useState<string | null>(getSelectedProjectId());
@@ -28,6 +46,8 @@ export function TrainingPage() {
   const [datasetId, setDatasetId] = useState('');
   const [datasetVersionId, setDatasetVersionId] = useState('');
   const [preset, setPreset] = useState<TrainingPreset>('QUICK');
+  const [quantizationMode, setQuantizationMode] = useState<QuantizationMode>('NONE');
+  const [qloraCapability, setQloraCapability] = useState<QloraCapabilityResponse | null>(null);
   const [seed, setSeed] = useState('42');
   const [maxSteps, setMaxSteps] = useState('20');
   const [presetNotes, setPresetNotes] = useState<string>('');
@@ -36,6 +56,7 @@ export function TrainingPage() {
   const [busy, setBusy] = useState(false);
 
   const selectedRun = runs.find((run) => run.id === selectedRunId) ?? null;
+  const selectedModel = models.find((model) => model.id === baseModelId) ?? null;
 
   async function refresh(signal?: AbortSignal) {
     const selected = getSelectedProjectId();
@@ -95,6 +116,22 @@ export function TrainingPage() {
   }, [datasetId]);
 
   useEffect(() => {
+    if (!selectedModel) {
+      setQloraCapability(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchQloraCapability(selectedModel.modelId, '4BIT_NF4', controller.signal)
+      .then((capability) => {
+        if (!controller.signal.aborted) setQloraCapability(capability);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setQloraCapability(null);
+      });
+    return () => controller.abort();
+  }, [selectedModel?.modelId]);
+
+  useEffect(() => {
     if (!selectedRun?.jobId) {
       setEvents([]);
       return;
@@ -137,7 +174,7 @@ export function TrainingPage() {
         datasetVersionId,
         preset,
         seed: Number(seed) || 42,
-        quantizationMode: 'NONE' as const,
+        quantizationMode,
         ...(preset === 'CUSTOM'
           ? {
               custom: {
@@ -177,9 +214,9 @@ export function TrainingPage() {
     return (
       <main className="page">
         <section className="hero">
-          <p className="eyebrow">Phase 4</p>
+          <p className="eyebrow">Phase 5</p>
           <h1>Training</h1>
-          <p className="lede">Select a project first to configure LoRA SFT runs.</p>
+          <p className="lede">Select a project first to configure LoRA / QLoRA SFT runs.</p>
         </section>
       </main>
     );
@@ -188,11 +225,11 @@ export function TrainingPage() {
   return (
     <main className="page">
       <section className="hero">
-        <p className="eyebrow">Phase 4 · {projectName}</p>
+        <p className="eyebrow">Phase 5 · {projectName}</p>
         <h1>Training</h1>
         <p className="lede">
-          Configure SFT + LoRA against a pinned base model and a READY dataset version. Progress
-          streams from the job timeline.
+          Configure SFT + LoRA or QLoRA (4-bit NF4) against a pinned base model and a READY dataset
+          version. Progress streams from the job timeline.
         </p>
       </section>
 
@@ -271,8 +308,34 @@ export function TrainingPage() {
               <input value={maxSteps} onChange={(e) => setMaxSteps(e.target.value)} />
             </label>
           ) : null}
-          <p className="muted">Quantization: NONE (QLoRA arrives in Phase 5).</p>
-          <button type="submit" disabled={busy || !baseModelId || !datasetVersionId}>
+          <label>
+            Quantization
+            <select
+              value={quantizationMode}
+              onChange={(e) => setQuantizationMode(e.target.value as QuantizationMode)}
+            >
+              <option value="NONE">NONE (LoRA)</option>
+              <option value="4BIT_NF4" disabled={qloraCapability?.available === false}>
+                4BIT_NF4 (QLoRA)
+              </option>
+            </select>
+          </label>
+          {qloraCapability ? (
+            <p className={qloraCapability.available ? 'muted' : 'banner error'}>
+              QLoRA check: {qloraCapability.code} — {qloraCapability.message}
+            </p>
+          ) : (
+            <p className="muted">Adapter method stays LoRA; QLoRA only changes base quantization.</p>
+          )}
+          <button
+            type="submit"
+            disabled={
+              busy ||
+              !baseModelId ||
+              !datasetVersionId ||
+              (quantizationMode === '4BIT_NF4' && qloraCapability?.available === false)
+            }
+          >
             {busy ? 'Queueing…' : 'Start training'}
           </button>
         </form>
@@ -321,7 +384,7 @@ export function TrainingPage() {
             <div>
               <dt>Config</dt>
               <dd>
-                rank {selectedRun.config.adapter.rank} · lr{' '}
+                {selectedRun.quantizationMode} · rank {selectedRun.config.adapter.rank} · lr{' '}
                 {selectedRun.config.optimization.learningRate} · maxSteps{' '}
                 {selectedRun.config.optimization.maxSteps ?? '∞'}
               </dd>
@@ -330,6 +393,9 @@ export function TrainingPage() {
               <div>
                 <dt>Failure</dt>
                 <dd>
+                  {failureKindLabel(selectedRun.failureCode) ? (
+                    <p className="muted">{failureKindLabel(selectedRun.failureCode)}</p>
+                  ) : null}
                   {selectedRun.failureCode}: {selectedRun.failureMessage}
                 </dd>
               </div>

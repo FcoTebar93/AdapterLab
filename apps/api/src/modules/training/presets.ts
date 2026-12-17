@@ -1,6 +1,7 @@
 import type {
   CreateTrainingRunRequest,
   OptimizationConfig,
+  QuantizationMode,
   TrainingPreset,
   TrainingRunConfig,
 } from '@adapterlab/contracts';
@@ -55,17 +56,39 @@ function balancedOptimization(): OptimizationConfig {
   };
 }
 
+function quantizationBlock(
+  mode: QuantizationMode,
+  resolved?: { computeDtype?: string | null; doubleQuant?: boolean | null },
+) {
+  if (mode === 'NONE') {
+    return {
+      quantizationMode: mode,
+      quantization: { mode, computeDtype: null, doubleQuant: null },
+    } as const;
+  }
+  return {
+    quantizationMode: mode,
+    quantization: {
+      mode,
+      computeDtype: resolved?.computeDtype ?? 'float16',
+      doubleQuant: resolved?.doubleQuant ?? true,
+    },
+  } as const;
+}
+
 export function presetTemplate(
   preset: TrainingPreset,
   adapterName: string,
   seed: number,
+  quantizationMode: QuantizationMode = 'NONE',
 ): TrainingRunConfig {
+  const quant = quantizationBlock(quantizationMode);
   if (preset === 'BALANCED') {
     return {
       schemaVersion: 1,
       trainingMethod: 'SFT',
       adapterMethod: 'LORA',
-      quantizationMode: 'NONE',
+      ...quant,
       preset,
       seed,
       adapterName,
@@ -74,42 +97,36 @@ export function presetTemplate(
         rank: 16,
         alpha: 32,
       },
-      quantization: { mode: 'NONE', computeDtype: null, doubleQuant: null },
       optimization: balancedOptimization(),
     };
   }
 
-  // QUICK and CUSTOM start from the same conservative baseline.
   return {
     schemaVersion: 1,
     trainingMethod: 'SFT',
     adapterMethod: 'LORA',
-    quantizationMode: 'NONE',
+    ...quant,
     preset,
     seed,
     adapterName,
     adapter: baseAdapter(),
-    quantization: { mode: 'NONE', computeDtype: null, doubleQuant: null },
     optimization: quickOptimization(),
   };
 }
 
-export function resolveTrainingConfig(input: CreateTrainingRunRequest): TrainingRunConfig {
+export function resolveTrainingConfig(
+  input: CreateTrainingRunRequest,
+  resolvedQuant?: { computeDtype?: string | null; doubleQuant?: boolean | null },
+): TrainingRunConfig {
   const seed = input.seed ?? 42;
-  const base = presetTemplate(input.preset, input.adapterName.trim(), seed);
   const quantizationMode = input.quantizationMode ?? 'NONE';
-
-  if (quantizationMode !== 'NONE') {
-    throw new Error(
-      'QLoRA / 4BIT_NF4 is not enabled in Phase 4. Use quantizationMode NONE (LoRA).',
-    );
-  }
+  const base = presetTemplate(input.preset, input.adapterName.trim(), seed, quantizationMode);
+  const quant = quantizationBlock(quantizationMode, resolvedQuant);
 
   if (input.preset !== 'CUSTOM') {
     return {
       ...base,
-      quantizationMode,
-      quantization: { mode: quantizationMode, computeDtype: null, doubleQuant: null },
+      ...quant,
     };
   }
 
@@ -118,8 +135,7 @@ export function resolveTrainingConfig(input: CreateTrainingRunRequest): Training
 
   return {
     ...base,
-    quantizationMode,
-    quantization: { mode: quantizationMode, computeDtype: null, doubleQuant: null },
+    ...quant,
     adapter: {
       method: 'LORA',
       rank: customAdapter.rank ?? base.adapter.rank,
@@ -158,8 +174,8 @@ export function listPresetCatalog(adapterName = 'adapter', seed = 42) {
       preset === 'QUICK'
         ? 'Short CPU/GPU-friendly smoke run with small LoRA rank and capped steps.'
         : preset === 'BALANCED'
-          ? 'General LoRA SFT baseline with longer sequences and cosine schedule.'
+          ? 'General LoRA/QLoRA SFT baseline with longer sequences and cosine schedule.'
           : 'Start from Quick defaults and override individual hyperparameters.',
-    config: presetTemplate(preset, adapterName, seed),
+    config: presetTemplate(preset, adapterName, seed, 'NONE'),
   }));
 }

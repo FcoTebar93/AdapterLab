@@ -22,10 +22,10 @@ export function HomePage() {
           <h2>Collective wisdom, local compute.</h2>
         </div>
         <div className="landing-section-stack">
-          <p className="eyebrow">Phase 4</p>
+          <p className="eyebrow">Phase 5</p>
           <p className="lede">
-            Projects, datasets, job orchestration, and real LoRA SFT training — presets, live
-            progress, and adapter artifacts with full experiment lineage.
+            Projects, datasets, job orchestration, and real LoRA / QLoRA SFT — hardware-aware
+            presets, live progress, and adapter artifacts with full experiment lineage.
           </p>
         </div>
       </section>

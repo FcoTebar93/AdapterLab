@@ -139,3 +139,12 @@ export {
   type TrainingRunListResponse,
   type TrainingRunStatus,
 } from './training/training.js';
+
+export {
+  QloraCapabilityCodeSchema,
+  QloraCapabilityQuerySchema,
+  QloraCapabilityResponseSchema,
+  type QloraCapabilityCode,
+  type QloraCapabilityQuery,
+  type QloraCapabilityResponse,
+} from './training/qlora.js';

@@ -8,6 +8,13 @@ from typing import Any, Callable
 
 from adapterlab_worker.contracts import TrainingJobSpec
 from adapterlab_worker.training.dataset_adapter import build_text_dataset
+from adapterlab_worker.training.quantization import (
+    build_bnb_4bit_config,
+    estimate_qlora_vram_mb,
+    host_supports_qlora_os,
+    probe_bitsandbytes,
+    resolve_compute_dtype,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +24,8 @@ class ValidationResult:
     ok: bool
     errors: list[str]
     warnings: list[str]
+    error_code: str | None = None
+    resolved_quantization: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -25,6 +34,7 @@ class TrainingResult:
     peft_config: dict[str, Any]
     metrics: dict[str, float]
     cancelled: bool
+    resolved_quantization: dict[str, Any] | None = None
 
 
 CancelCheck = Callable[[], bool]
@@ -33,29 +43,142 @@ MetricCallback = Callable[[str, float, int | None], None]
 
 
 class TransformersPeftSftEngine:
-    """Real Transformers + PEFT + TRL SFTTrainer engine (LoRA, quantization NONE)."""
+    """Transformers + PEFT + TRL SFTTrainer (LoRA and optional QLoRA 4BIT_NF4)."""
 
-    def validate(self, spec: TrainingJobSpec, *, cuda_available: bool) -> ValidationResult:
+    def validate(
+        self,
+        spec: TrainingJobSpec,
+        *,
+        cuda_available: bool,
+        gpu_memory_mb: float | None = None,
+        parameter_count: int | None = None,
+    ) -> ValidationResult:
         errors: list[str] = []
         warnings: list[str] = []
-
-        if spec.config.quantization_mode != "NONE" or spec.config.quantization.mode != "NONE":
-            errors.append("Phase 4 supports quantization mode NONE only (QLoRA arrives in Phase 5)")
+        error_code: str | None = None
+        resolved_quant: dict[str, Any] | None = None
 
         if spec.config.adapter.method != "LORA":
             errors.append("Only LoRA adapter method is supported")
+            error_code = "UNSUPPORTED_ADAPTER"
 
-        if not cuda_available:
-            warnings.append(
-                "CUDA is not available; training will run on CPU and may be very slow. "
-                "Use QUICK preset / tiny models for smoke runs."
+        quant_mode = spec.config.quantization.mode
+        if spec.config.quantization_mode != quant_mode:
+            errors.append("config.quantizationMode and config.quantization.mode must match")
+            error_code = error_code or "INVALID_QUANTIZATION"
+
+        if quant_mode == "NONE":
+            if not cuda_available:
+                warnings.append(
+                    "CUDA is not available; training will run on CPU and may be very slow. "
+                    "Use QUICK preset / tiny models for smoke runs."
+                )
+            opt = spec.config.optimization
+            if opt.max_seq_length > 2048 and not cuda_available:
+                warnings.append("maxSeqLength > 2048 on CPU is likely to be extremely slow")
+            return ValidationResult(
+                ok=not errors,
+                errors=errors,
+                warnings=warnings,
+                error_code=error_code,
+                resolved_quantization={"mode": "NONE", "computeDtype": None, "doubleQuant": None},
             )
 
-        opt = spec.config.optimization
-        if opt.max_seq_length > 2048 and not cuda_available:
-            warnings.append("maxSeqLength > 2048 on CPU is likely to be extremely slow")
+        if quant_mode != "4BIT_NF4":
+            errors.append(f"Unsupported quantization mode: {quant_mode}")
+            return ValidationResult(
+                ok=False,
+                errors=errors,
+                warnings=warnings,
+                error_code="UNSUPPORTED_QUANTIZATION",
+            )
 
-        return ValidationResult(ok=not errors, errors=errors, warnings=warnings)
+        os_ok, os_reason = host_supports_qlora_os()
+        if not os_ok:
+            errors.append(os_reason or "QLoRA unsupported on this OS")
+            return ValidationResult(
+                ok=False,
+                errors=errors,
+                warnings=warnings,
+                error_code="QLORA_UNAVAILABLE",
+            )
+
+        if not cuda_available:
+            errors.append(
+                "QLoRA requires CUDA. This is a capability/preflight failure, not a training OOM. "
+                "Use quantizationMode NONE for CPU LoRA, or attach an NVIDIA GPU with a CUDA PyTorch build."
+            )
+            return ValidationResult(
+                ok=False,
+                errors=errors,
+                warnings=warnings,
+                error_code="QLORA_UNAVAILABLE",
+            )
+
+        prefer_bf16 = False
+        try:
+            import torch
+
+            prefer_bf16 = bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported())
+        except Exception:  # noqa: BLE001
+            prefer_bf16 = False
+
+        bnb = probe_bitsandbytes(prefer_bf16=prefer_bf16)
+        if not bnb.available:
+            errors.append(
+                "bitsandbytes is not importable in the worker environment "
+                f"({bnb.import_error}). Install a CUDA-compatible bitsandbytes build for QLoRA."
+            )
+            return ValidationResult(
+                ok=False,
+                errors=errors,
+                warnings=warnings,
+                error_code="QLORA_UNAVAILABLE",
+            )
+
+        compute_dtype = resolve_compute_dtype(
+            spec.config.quantization.compute_dtype,
+            cuda_bf16_supported=prefer_bf16,
+        )
+        double_quant = (
+            True
+            if spec.config.quantization.double_quant is None
+            else bool(spec.config.quantization.double_quant)
+        )
+        resolved_quant = {
+            "mode": "4BIT_NF4",
+            "computeDtype": compute_dtype,
+            "doubleQuant": double_quant,
+            "bitsandbytesVersion": bnb.version,
+        }
+
+        opt = spec.config.optimization
+        estimate = estimate_qlora_vram_mb(
+            parameter_count=parameter_count,
+            max_seq_length=opt.max_seq_length,
+            batch_size=opt.per_device_train_batch_size,
+            grad_accum=opt.gradient_accumulation_steps,
+        )
+        warnings.append(
+            "QLoRA VRAM estimate "
+            f"~{estimate['estimatedTotalMb']} MB "
+            f"(weights {estimate['estimatedWeightsMb']} + "
+            f"activations {estimate['estimatedActivationsMb']} + "
+            f"overhead {estimate['estimatedOverheadMb']})."
+        )
+        if gpu_memory_mb is not None and estimate["estimatedTotalMb"] > gpu_memory_mb * 0.9:
+            warnings.append(
+                f"Estimated QLoRA footprint ({estimate['estimatedTotalMb']} MB) is close to or above "
+                f"reported GPU memory ({gpu_memory_mb} MB). The run may still hit a training-time OOM."
+            )
+
+        return ValidationResult(
+            ok=not errors,
+            errors=errors,
+            warnings=warnings,
+            error_code=error_code,
+            resolved_quantization=resolved_quant,
+        )
 
     def run(
         self,
@@ -66,9 +189,10 @@ class TransformersPeftSftEngine:
         cancel_check: CancelCheck,
         on_progress: ProgressCallback,
         on_metric: MetricCallback,
+        resolved_quantization: dict[str, Any] | None = None,
     ) -> TrainingResult:
         import torch
-        from peft import LoraConfig, TaskType, get_peft_model
+        from peft import LoraConfig, TaskType, get_peft_model, prepare_model_for_kbit_training
         from transformers import AutoModelForCausalLM, AutoTokenizer, TrainerCallback
         from trl import SFTConfig, SFTTrainer
 
@@ -78,18 +202,17 @@ class TransformersPeftSftEngine:
                 peft_config={},
                 metrics={},
                 cancelled=True,
+                resolved_quantization=resolved_quantization,
             )
 
         model_id = str(spec.base_model["modelId"])
         revision = str(spec.base_model["revision"])
-        trust_remote_code = bool(spec.base_model.get("trustRemoteCode", False))
-        if trust_remote_code:
+        if bool(spec.base_model.get("trustRemoteCode", False)):
             raise RuntimeError("trust_remote_code=True is not allowed")
 
         train_path = data_dir / str(spec.dataset["trainStorageKey"])
         validation_key = spec.dataset.get("validationStorageKey")
         validation_path = data_dir / str(validation_key) if validation_key else None
-
         if not train_path.exists():
             raise FileNotFoundError(f"Train dataset artifact missing: {train_path}")
 
@@ -111,22 +234,45 @@ class TransformersPeftSftEngine:
         )
 
         if cancel_check():
-            return TrainingResult(adapter_dir=output_dir, peft_config={}, metrics={}, cancelled=True)
+            return TrainingResult(
+                adapter_dir=output_dir,
+                peft_config={},
+                metrics={},
+                cancelled=True,
+                resolved_quantization=resolved_quantization,
+            )
 
-        on_progress({"phase": "load_model", "modelId": model_id})
-        torch_dtype = torch.float32
-        device_map = None
-        if torch.cuda.is_available():
-            torch_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        quant_mode = (resolved_quantization or {}).get("mode") or spec.config.quantization.mode
+        use_qlora = quant_mode == "4BIT_NF4"
+        on_progress({"phase": "load_model", "modelId": model_id, "quantizationMode": quant_mode})
 
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            revision=revision,
-            trust_remote_code=False,
-            torch_dtype=torch_dtype,
-            device_map=device_map,
-        )
-        if torch.cuda.is_available():
+        model_kwargs: dict[str, Any] = {
+            "revision": revision,
+            "trust_remote_code": False,
+        }
+
+        if use_qlora:
+            compute_dtype = str((resolved_quantization or {}).get("computeDtype") or "float16")
+            double_quant = bool((resolved_quantization or {}).get("doubleQuant", True))
+            model_kwargs["quantization_config"] = build_bnb_4bit_config(
+                compute_dtype_name=compute_dtype,
+                double_quant=double_quant,
+            )
+            model_kwargs["device_map"] = {"": 0}
+        else:
+            torch_dtype = torch.float32
+            if torch.cuda.is_available():
+                torch_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            model_kwargs["torch_dtype"] = torch_dtype
+
+        try:
+            model = AutoModelForCausalLM.from_pretrained(model_id, **model_kwargs)
+        except torch.cuda.OutOfMemoryError as exc:
+            raise RuntimeError(f"TRAINING_OOM: CUDA out of memory while loading model: {exc}") from exc
+
+        if use_qlora:
+            model = prepare_model_for_kbit_training(model)
+        elif torch.cuda.is_available():
             model = model.to("cuda")
 
         lora = spec.config.adapter
@@ -203,9 +349,11 @@ class TransformersPeftSftEngine:
             sft_kwargs["max_length"] = opt.max_seq_length
         elif "max_seq_length" in sft_params:
             sft_kwargs["max_seq_length"] = opt.max_seq_length
-        sft_args = SFTConfig(**{k: v for k, v in sft_kwargs.items() if k in sft_params or k == "output_dir"})
+        sft_args = SFTConfig(
+            **{k: v for k, v in sft_kwargs.items() if k in sft_params or k == "output_dir"}
+        )
 
-        on_progress({"phase": "train_start", "trainRows": len(train_ds)})
+        on_progress({"phase": "train_start", "trainRows": len(train_ds), "quantizationMode": quant_mode})
         trainer_kwargs: dict[str, Any] = {
             "model": model,
             "args": sft_args,
@@ -220,7 +368,11 @@ class TransformersPeftSftEngine:
             trainer_kwargs["tokenizer"] = tokenizer
         trainer = SFTTrainer(**trainer_kwargs)
 
-        train_output = trainer.train()
+        try:
+            train_output = trainer.train()
+        except torch.cuda.OutOfMemoryError as exc:
+            raise RuntimeError(f"TRAINING_OOM: CUDA out of memory during training: {exc}") from exc
+
         cancelled = cancel_check()
         if cancelled:
             on_progress({"phase": "cancelled"})
@@ -229,6 +381,7 @@ class TransformersPeftSftEngine:
                 peft_config=peft_config.to_dict(),
                 metrics={},
                 cancelled=True,
+                resolved_quantization=resolved_quantization,
             )
 
         on_progress({"phase": "save_adapter"})
@@ -250,4 +403,5 @@ class TransformersPeftSftEngine:
             peft_config=peft_config.to_dict(),
             metrics=metrics,
             cancelled=False,
+            resolved_quantization=resolved_quantization,
         )
