@@ -148,3 +148,26 @@ export {
   type QloraCapabilityQuery,
   type QloraCapabilityResponse,
 } from './training/qlora.js';
+
+export {
+  AdapterArtifactFileSchema,
+  AdapterArtifactManifestSchema,
+  AdapterExportFormatSchema,
+  AdapterExportResultSchema,
+  AdapterListResponseSchema,
+  AdapterSchema,
+  AdapterVersionLineageSchema,
+  AdapterVersionListResponseSchema,
+  AdapterVersionSchema,
+  AdapterVersionStatusSchema,
+  type Adapter,
+  type AdapterArtifactFile,
+  type AdapterArtifactManifest,
+  type AdapterExportFormat,
+  type AdapterExportResult,
+  type AdapterListResponse,
+  type AdapterVersion,
+  type AdapterVersionLineage,
+  type AdapterVersionListResponse,
+  type AdapterVersionStatus,
+} from './adapters/adapter.js';

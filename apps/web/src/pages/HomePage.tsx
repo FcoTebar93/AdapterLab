@@ -22,10 +22,10 @@ export function HomePage() {
           <h2>Collective wisdom, local compute.</h2>
         </div>
         <div className="landing-section-stack">
-          <p className="eyebrow">Phase 5</p>
+          <p className="eyebrow">Phase 6</p>
           <p className="lede">
-            Projects, datasets, job orchestration, and real LoRA / QLoRA SFT — hardware-aware
-            presets, live progress, and adapter artifacts with full experiment lineage.
+            Train LoRA / QLoRA adapters, inspect immutable versions with full lineage, and export
+            deterministic PEFT bundles without base weights.
           </p>
         </div>
       </section>
