@@ -11,6 +11,7 @@ import {
   adapterVersions,
   artifacts,
   baseModels,
+  computeTargets,
   datasetVersions,
   datasets,
   jobEvents,
@@ -222,6 +223,38 @@ export async function createTrainingRun(
     validationStorageKey = validationArtifact.storageKey;
   }
 
+  let resolvedComputeTargetId = input.computeTargetId ?? null;
+  let dispatchToLocalQueue = true;
+  if (resolvedComputeTargetId) {
+    const [target] = await db
+      .select()
+      .from(computeTargets)
+      .where(eq(computeTargets.id, resolvedComputeTargetId))
+      .limit(1);
+    if (!target) {
+      throw new TrainingValidationError(`Compute target not found: ${resolvedComputeTargetId}`);
+    }
+    if (target.revokedAt || target.status === 'REVOKED') {
+      throw new TrainingValidationError('Compute target is revoked');
+    }
+    if (target.providerType === 'REMOTE_AGENT') {
+      if (target.status === 'OFFLINE' || target.status === 'DISABLED') {
+        throw new TrainingValidationError(
+          `Remote agent is ${target.status}. Wait for heartbeat before queueing remote jobs.`,
+        );
+      }
+      dispatchToLocalQueue = false;
+    } else if (target.providerType === 'LOCAL') {
+      const local = await getLocalComputeTarget(db);
+      if (!local || local.id !== target.id) {
+        throw new TrainingValidationError('Invalid local compute target');
+      }
+    }
+  } else {
+    const local = await getLocalComputeTarget(db);
+    resolvedComputeTargetId = local?.id ?? null;
+  }
+
   const trainingRunId = randomUUID();
   const jobId = randomUUID();
   const now = new Date();
@@ -271,7 +304,7 @@ export async function createTrainingRun(
       attempt: 0,
       maxAttempts: 3,
       idempotencyKey,
-      computeTargetId: input.computeTargetId ?? null,
+      computeTargetId: resolvedComputeTargetId,
       createdAt: now,
       updatedAt: now,
     });
@@ -282,22 +315,27 @@ export async function createTrainingRun(
       sequence: 1,
       payloadJson: {
         status: 'QUEUED',
-        message: 'Training job queued',
+        message: dispatchToLocalQueue
+          ? 'Training job queued for local worker'
+          : 'Training job queued for remote agent',
         trainingRunId,
+        computeTargetId: resolvedComputeTargetId,
       },
     });
 
-    await tx.insert(outboxEvents).values({
-      aggregateType: 'JOB',
-      aggregateId: jobId,
-      eventType: 'JOB_SUBMITTED',
-      payloadJson: {
-        jobId,
-        schemaVersion: 1,
-        createdAt: now.toISOString(),
+    if (dispatchToLocalQueue) {
+      await tx.insert(outboxEvents).values({
+        aggregateType: 'JOB',
+        aggregateId: jobId,
         eventType: 'JOB_SUBMITTED',
-      },
-    });
+        payloadJson: {
+          jobId,
+          schemaVersion: 1,
+          createdAt: now.toISOString(),
+          eventType: 'JOB_SUBMITTED',
+        },
+      });
+    }
 
     await tx.insert(trainingRuns).values({
       id: trainingRunId,
@@ -313,7 +351,7 @@ export async function createTrainingRun(
       configJson: config,
       environmentJson: null,
       seed: config.seed,
-      computeTargetId: input.computeTargetId ?? null,
+      computeTargetId: resolvedComputeTargetId,
       jobId,
       createdAt: now,
       updatedAt: now,

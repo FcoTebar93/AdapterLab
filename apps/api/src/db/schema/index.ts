@@ -6,6 +6,11 @@ export {
   type NewComputeTargetRow,
 } from './compute-targets.js';
 export {
+  artifactGrants,
+  type ArtifactGrantRow,
+  type NewArtifactGrantRow,
+} from './artifact-grants.js';
+export {
   datasetVersions,
   datasets,
   type DatasetRow,

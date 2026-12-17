@@ -78,12 +78,13 @@ export const ComputeTargetSummarySchema = Type.Object(
   {
     id: Type.String({ minLength: 1 }),
     name: Type.String(),
-    providerType: Type.Literal('LOCAL'),
+    providerType: Type.Union([Type.Literal('LOCAL'), Type.Literal('REMOTE_AGENT')]),
     status: Type.Union([
       Type.Literal('AVAILABLE'),
       Type.Literal('BUSY'),
       Type.Literal('OFFLINE'),
       Type.Literal('DISABLED'),
+      Type.Literal('REVOKED'),
     ]),
     lastHeartbeatAt: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
   },

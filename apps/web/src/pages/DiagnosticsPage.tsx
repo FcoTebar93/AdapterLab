@@ -1,5 +1,6 @@
-import type { SystemCapabilitiesResponse } from '@adapterlab/contracts';
+import type { ComputeTarget, SystemCapabilitiesResponse } from '@adapterlab/contracts';
 import { useEffect, useState } from 'react';
+import { listComputeTargets, registerRemoteAgent, revokeRemoteAgent } from '../api/agents';
 import { fetchSystemCapabilities } from '../api/system';
 
 type State =
@@ -15,14 +16,23 @@ function statusClass(status: string): string {
 
 export function DiagnosticsPage() {
   const [state, setState] = useState<State>({ kind: 'loading' });
+  const [targets, setTargets] = useState<ComputeTarget[]>([]);
+  const [agentName, setAgentName] = useState('gpu-box-1');
+  const [issuedToken, setIssuedToken] = useState<string | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [agentBusy, setAgentBusy] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
 
     async function load() {
       try {
-        const data = await fetchSystemCapabilities(controller.signal);
+        const [data, computeItems] = await Promise.all([
+          fetchSystemCapabilities(controller.signal),
+          listComputeTargets(controller.signal),
+        ]);
         setState({ kind: 'ok', data });
+        setTargets(computeItems);
       } catch (error) {
         if (controller.signal.aborted) return;
         setState({
@@ -42,6 +52,33 @@ export function DiagnosticsPage() {
       window.clearInterval(interval);
     };
   }, []);
+
+  async function onRegisterAgent() {
+    setAgentBusy(true);
+    setAgentError(null);
+    try {
+      const result = await registerRemoteAgent(agentName.trim());
+      setIssuedToken(result.agentToken);
+      setTargets(await listComputeTargets());
+    } catch (error) {
+      setAgentError(error instanceof Error ? error.message : 'Failed to register agent');
+    } finally {
+      setAgentBusy(false);
+    }
+  }
+
+  async function onRevoke(id: string) {
+    setAgentBusy(true);
+    setAgentError(null);
+    try {
+      await revokeRemoteAgent(id);
+      setTargets(await listComputeTargets());
+    } catch (error) {
+      setAgentError(error instanceof Error ? error.message : 'Failed to revoke agent');
+    } finally {
+      setAgentBusy(false);
+    }
+  }
 
   return (
     <main className="page">
@@ -199,6 +236,68 @@ export function DiagnosticsPage() {
                 ))}
               </ul>
             )}
+          </section>
+
+          <section className="panel">
+            <h2>Remote agents</h2>
+            <p className="muted">
+              Register a revocable outbound agent token for a remote GPU host. See{' '}
+              <code>services/remote-agent/README.md</code>.
+            </p>
+            {agentError ? <p className="banner error">{agentError}</p> : null}
+            {issuedToken ? (
+              <p className="banner ok">
+                Save this token now (shown once): <code>{issuedToken}</code>
+              </p>
+            ) : null}
+            <form
+              className="stack-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onRegisterAgent();
+              }}
+            >
+              <label>
+                Agent name
+                <input
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <button type="submit" disabled={agentBusy}>
+                {agentBusy ? 'Working…' : 'Register remote agent'}
+              </button>
+            </form>
+            <ul className="list">
+              {targets
+                .filter((item) => item.providerType === 'REMOTE_AGENT')
+                .map((item) => (
+                  <li key={item.id}>
+                    <div className="list-item">
+                      <strong>
+                        {item.name} · {item.status}
+                      </strong>
+                      <span>
+                        {item.tokenPrefix ?? 'revoked'}… · heartbeat{' '}
+                        {item.lastHeartbeatAt
+                          ? new Date(item.lastHeartbeatAt).toLocaleString()
+                          : 'never'}
+                      </span>
+                      {item.status !== 'REVOKED' ? (
+                        <button
+                          type="button"
+                          disabled={agentBusy}
+                          onClick={() => void onRevoke(item.id)}
+                        >
+                          Revoke
+                        </button>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+            </ul>
           </section>
         </>
       )}

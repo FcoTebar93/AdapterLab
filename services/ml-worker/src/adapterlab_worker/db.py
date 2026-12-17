@@ -24,6 +24,7 @@ class JobRecord:
     worker_id: str | None
     cancel_requested_at: datetime | None
     lease_expires_at: datetime | None
+    compute_target_id: str | None = None
 
 
 def connect(database_url: str) -> psycopg.Connection:
@@ -35,7 +36,8 @@ def fetch_job(conn: psycopg.Connection, job_id: str) -> JobRecord | None:
         cur.execute(
             """
             SELECT id, project_id, kind, status, payload_json, schema_version,
-                   attempt, max_attempts, worker_id, cancel_requested_at, lease_expires_at
+                   attempt, max_attempts, worker_id, cancel_requested_at, lease_expires_at,
+                   compute_target_id
             FROM jobs
             WHERE id = %s
             """,
@@ -56,7 +58,26 @@ def fetch_job(conn: psycopg.Connection, job_id: str) -> JobRecord | None:
         worker_id=row["worker_id"],
         cancel_requested_at=row["cancel_requested_at"],
         lease_expires_at=row["lease_expires_at"],
+        compute_target_id=str(row["compute_target_id"]) if row.get("compute_target_id") else None,
     )
+
+
+def is_remote_agent_target(conn: psycopg.Connection, compute_target_id: str | None) -> bool:
+    if not compute_target_id:
+        return False
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT provider_type
+            FROM compute_targets
+            WHERE id = %s
+            """,
+            (compute_target_id,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return False
+    return str(row["provider_type"]) == "REMOTE_AGENT"
 
 
 def claim_job(
@@ -92,7 +113,8 @@ def claim_job(
                 OR lease_expires_at < %s
               )
             RETURNING id, project_id, kind, status, payload_json, schema_version,
-                      attempt, max_attempts, worker_id, cancel_requested_at, lease_expires_at
+                      attempt, max_attempts, worker_id, cancel_requested_at, lease_expires_at,
+                      compute_target_id
             """,
             (worker_id, now, lease, now, now, job_id, worker_id, now),
         )
@@ -112,6 +134,7 @@ def claim_job(
         worker_id=row["worker_id"],
         cancel_requested_at=row["cancel_requested_at"],
         lease_expires_at=row["lease_expires_at"],
+        compute_target_id=str(row["compute_target_id"]) if row.get("compute_target_id") else None,
     )
 
 

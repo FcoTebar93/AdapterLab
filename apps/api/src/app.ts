@@ -3,6 +3,7 @@ import sensible from '@fastify/sensible';
 import Fastify from 'fastify';
 import type { AppConfig } from './config.js';
 import { adapterRoutes } from './modules/adapters/routes.js';
+import { agentRoutes } from './modules/agents/routes.js';
 import { datasetRoutes } from './modules/datasets/routes.js';
 import { deploymentRoutes } from './modules/deployments/routes.js';
 import { evaluationRoutes } from './modules/evaluations/routes.js';
@@ -11,6 +12,7 @@ import { modelRoutes } from './modules/models/routes.js';
 import { projectRoutes } from './modules/projects/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
 import { trainingRoutes } from './modules/training/routes.js';
+import agentsPlugin from './plugins/agents.js';
 import configPlugin from './plugins/config.js';
 import dbPlugin from './plugins/db.js';
 import deploymentsPlugin from './plugins/deployments.js';
@@ -22,6 +24,7 @@ export type BuildAppOptions = {
   logger?: boolean | object;
   enableOutbox?: boolean;
   enableDeploymentSupervisor?: boolean;
+  enableRemoteAgentSweep?: boolean;
 };
 
 export async function buildApp(options: BuildAppOptions = {}) {
@@ -42,6 +45,9 @@ export async function buildApp(options: BuildAppOptions = {}) {
   if (options.enableDeploymentSupervisor !== false) {
     await app.register(deploymentsPlugin);
   }
+  if (options.enableRemoteAgentSweep !== false) {
+    await app.register(agentsPlugin);
+  }
 
   await app.register(systemRoutes, { prefix: '/api/v1' });
   await app.register(projectRoutes, { prefix: '/api/v1' });
@@ -52,6 +58,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(adapterRoutes, { prefix: '/api/v1' });
   await app.register(evaluationRoutes, { prefix: '/api/v1' });
   await app.register(deploymentRoutes, { prefix: '/api/v1' });
+  await app.register(agentRoutes, { prefix: '/api/v1' });
 
   return app;
 }

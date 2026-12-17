@@ -7,17 +7,20 @@ requires-python = ">=3.12"
 dependencies = [
   "adapterlab-worker",
   "adapterlab-runtime",
+  "adapterlab-remote-agent",
 ]
 
 [tool.uv.workspace]
 members = [
   "services/ml-worker",
   "services/inference-runtime",
+  "services/remote-agent",
 ]
 
 [tool.uv.sources]
 adapterlab-worker = { workspace = true }
 adapterlab-runtime = { workspace = true }
+adapterlab-remote-agent = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -29,10 +32,12 @@ dev = [
 testpaths = [
   "services/ml-worker/tests",
   "services/inference-runtime/tests",
+  "services/remote-agent/tests",
 ]
 pythonpath = [
   "services/ml-worker/src",
   "services/inference-runtime/src",
+  "services/remote-agent/src",
 ]
 
 [tool.ruff]

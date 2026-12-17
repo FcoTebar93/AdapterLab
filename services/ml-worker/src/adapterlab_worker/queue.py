@@ -14,6 +14,7 @@ from adapterlab_worker.db import (
     claim_job,
     connect,
     fetch_job,
+    is_remote_agent_target,
     update_job_status,
 )
 from adapterlab_worker.settings import WorkerSettings
@@ -84,6 +85,14 @@ def process_message(
 
         if message.event_type == "JOB_CANCEL_REQUESTED":
             # Cancellation is polled from DB during execution; ack wake-up.
+            client.xack(STREAM, GROUP, message_id)
+            return
+
+        if is_remote_agent_target(conn, job.compute_target_id):
+            logger.info(
+                "Job %s is assigned to a remote agent; local worker acknowledging without claim",
+                job.id,
+            )
             client.xack(STREAM, GROUP, message_id)
             return
 

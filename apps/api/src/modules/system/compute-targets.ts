@@ -18,7 +18,9 @@ export function mapComputeTarget(row: ComputeTargetRow): ComputeTargetSummary {
   return {
     id: row.id,
     name: row.name,
-    providerType: 'LOCAL',
+    providerType: (row.providerType === 'REMOTE_AGENT' ? 'REMOTE_AGENT' : 'LOCAL') as
+      | 'LOCAL'
+      | 'REMOTE_AGENT',
     status: row.status as ComputeTargetSummary['status'],
     lastHeartbeatAt: toIso(row.lastHeartbeatAt),
   };

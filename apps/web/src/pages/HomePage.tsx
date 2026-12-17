@@ -22,10 +22,10 @@ export function HomePage() {
           <h2>Collective wisdom, local compute.</h2>
         </div>
         <div className="landing-section-stack">
-          <p className="eyebrow">Phase 8</p>
+          <p className="eyebrow">Phase 9</p>
           <p className="lede">
-            Train, evaluate, and deploy adapters to a loopback Transformers + PEFT endpoint with
-            health checks, GPU lease, and a local playground.
+            Local training, evaluation, and deployment — plus remote GPU agents that run the same
+            versioned job specs over authenticated outbound connections.
           </p>
         </div>
       </section>

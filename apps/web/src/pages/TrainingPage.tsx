@@ -1,5 +1,6 @@
 import type {
   BaseModel,
+  ComputeTarget,
   Dataset,
   DatasetVersion,
   JobEvent,
@@ -9,6 +10,7 @@ import type {
   TrainingRun,
 } from '@adapterlab/contracts';
 import { useEffect, useState, type FormEvent } from 'react';
+import { listComputeTargets } from '../api/agents';
 import { listDatasetVersions, listDatasets } from '../api/datasets';
 import { cancelJob, listJobEvents, openJobEventStream } from '../api/jobs';
 import { listResolvedModels } from '../api/models';
@@ -51,6 +53,8 @@ export function TrainingPage() {
   const [seed, setSeed] = useState('42');
   const [maxSteps, setMaxSteps] = useState('20');
   const [presetNotes, setPresetNotes] = useState<string>('');
+  const [computeTargets, setComputeTargets] = useState<ComputeTarget[]>([]);
+  const [computeTargetId, setComputeTargetId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,15 +73,21 @@ export function TrainingPage() {
     }
     const projects = await listProjects(signal);
     setProjectName(projects.find((item) => item.id === selected)?.name ?? null);
-    const [runItems, modelItems, datasetItems, presets] = await Promise.all([
+    const [runItems, modelItems, datasetItems, presets, targets] = await Promise.all([
       listTrainingRuns(selected, signal),
       listResolvedModels(signal),
       listDatasets(selected, signal),
       listTrainingPresets(signal),
+      listComputeTargets(signal),
     ]);
     setRuns(runItems);
     setModels(modelItems);
     setDatasets(datasetItems);
+    setComputeTargets(targets);
+    if (!computeTargetId) {
+      const local = targets.find((item) => item.providerType === 'LOCAL');
+      setComputeTargetId(local?.id ?? '');
+    }
     const note = presets.find((item) => item.preset === preset);
     setPresetNotes(note?.description ?? '');
     if (!baseModelId && modelItems[0]) setBaseModelId(modelItems[0].id);
@@ -175,6 +185,7 @@ export function TrainingPage() {
         preset,
         seed: Number(seed) || 42,
         quantizationMode,
+        computeTargetId: computeTargetId || null,
         ...(preset === 'CUSTOM'
           ? {
               custom: {
@@ -308,6 +319,21 @@ export function TrainingPage() {
               <input value={maxSteps} onChange={(e) => setMaxSteps(e.target.value)} />
             </label>
           ) : null}
+          <label>
+            Compute target
+            <select
+              value={computeTargetId}
+              onChange={(e) => setComputeTargetId(e.target.value)}
+            >
+              {computeTargets
+                .filter((item) => item.status !== 'REVOKED')
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.providerType} · {item.status}
+                  </option>
+                ))}
+            </select>
+          </label>
           <label>
             Quantization
             <select
