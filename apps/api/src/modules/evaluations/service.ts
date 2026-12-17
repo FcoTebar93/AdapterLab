@@ -246,8 +246,8 @@ export async function createEvaluationRun(
       adapterVersionId: adapterVersion.version.id,
       versionNumber: adapterVersion.version.versionNumber,
       rootStorageKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
-      expectedBaseModelId: adapterVersion.model.id,
-      expectedBaseRevision: adapterVersion.model.revision,
+      expectedBaseModelId: adapterVersion.version.trainingManifestJson.baseModelId,
+      expectedBaseRevision: trainedRevision,
     },
     dataset: {
       datasetId: dataset.dataset.id,
