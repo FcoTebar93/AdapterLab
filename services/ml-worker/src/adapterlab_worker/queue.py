@@ -112,6 +112,16 @@ def process_message(
                     worker_id=worker_id,
                     payload=claimed.payload_json,
                 )
+            elif claimed.kind == "EVALUATION":
+                from adapterlab_worker.evaluation import execute_evaluation_job
+
+                execute_evaluation_job(
+                    conn,
+                    settings,
+                    job_id=claimed.id,
+                    worker_id=worker_id,
+                    payload=claimed.payload_json,
+                )
             else:
                 update_job_status(
                     conn,
@@ -120,7 +130,7 @@ def process_message(
                     error_code="UNSUPPORTED_JOB_KIND",
                     error_message=(
                         f"No executor registered for job kind {claimed.kind}. "
-                        "Evaluation/deployment executors arrive in later phases."
+                        "Deployment executors arrive in later phases."
                     ),
                     worker_id=worker_id,
                 )

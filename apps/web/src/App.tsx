@@ -2,16 +2,14 @@ import { NavLink, Route, Routes } from 'react-router-dom';
 import { AdaptersPage } from './pages/AdaptersPage';
 import { DatasetsPage } from './pages/DatasetsPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
+import { EvaluationsPage } from './pages/EvaluationsPage';
 import { HomePage } from './pages/HomePage';
 import { JobsPage } from './pages/JobsPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { TrainingPage } from './pages/TrainingPage';
 
-const upcoming = [
-  { to: '/evaluations', label: 'Evaluations' },
-  { to: '/deployments', label: 'Deployments' },
-] as const;
+const upcoming = [{ to: '/deployments', label: 'Deployments' }] as const;
 
 function BrandMark() {
   return (
@@ -76,6 +74,12 @@ export function App() {
             Adapters
           </NavLink>
           <NavLink
+            to="/evaluations"
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
+            Evaluations
+          </NavLink>
+          <NavLink
             to="/diagnostics"
             className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
           >
@@ -96,6 +100,7 @@ export function App() {
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/training" element={<TrainingPage />} />
         <Route path="/adapters" element={<AdaptersPage />} />
+        <Route path="/evaluations" element={<EvaluationsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<HomePage />} />
       </Routes>

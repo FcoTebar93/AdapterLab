@@ -607,6 +607,68 @@ code {
   color: var(--color-saffron-spark);
 }
 
+.compare-stack {
+  display: grid;
+  gap: var(--spacing-24);
+}
+
+.compare-row {
+  display: grid;
+  gap: var(--spacing-12);
+  padding-top: var(--spacing-18);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.compare-row header {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-18);
+  align-items: baseline;
+  color: var(--color-ash-gray);
+  font-size: var(--text-nav-label);
+}
+
+.compare-prompt {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--color-ash-gray);
+  font-size: 0.85rem;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-18);
+}
+
+.compare-grid h3 {
+  margin: 0 0 var(--spacing-6);
+  font-size: var(--text-nav-label);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-bone-white);
+}
+
+.compare-grid pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.muted-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--color-ash-gray);
+  font-size: var(--text-nav-label);
+  font-weight: var(--font-weight-extralight);
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
 .constellation-canvas {
   width: 100%;
   height: 100%;
@@ -651,5 +713,9 @@ code {
   .entity-item {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .compare-grid {
+    grid-template-columns: 1fr;
   }
 }

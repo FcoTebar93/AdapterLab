@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import type { AppConfig } from './config.js';
 import { adapterRoutes } from './modules/adapters/routes.js';
 import { datasetRoutes } from './modules/datasets/routes.js';
+import { evaluationRoutes } from './modules/evaluations/routes.js';
 import { jobRoutes } from './modules/jobs/routes.js';
 import { modelRoutes } from './modules/models/routes.js';
 import { projectRoutes } from './modules/projects/routes.js';
@@ -43,6 +44,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(jobRoutes, { prefix: '/api/v1' });
   await app.register(trainingRoutes, { prefix: '/api/v1' });
   await app.register(adapterRoutes, { prefix: '/api/v1' });
+  await app.register(evaluationRoutes, { prefix: '/api/v1' });
 
   return app;
 }

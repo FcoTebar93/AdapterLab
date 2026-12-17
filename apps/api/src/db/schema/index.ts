@@ -45,3 +45,10 @@ export {
   type TrainingRunConfig,
   type TrainingRunRow,
 } from './training.js';
+export {
+  evaluationRuns,
+  type EvaluationRunConfig,
+  type EvaluationRunRow,
+  type EvaluationSummary,
+  type NewEvaluationRunRow,
+} from './evaluations.js';

@@ -117,3 +117,89 @@ class TrainingJobSpec(BaseModel):
         if not value.get("adapterRootKey"):
             raise ValueError("output.adapterRootKey is required")
         return value
+
+
+class EvaluationRunConfig(BaseModel):
+    schema_version: Literal[1] = Field(alias="schemaVersion")
+    seed: int = Field(ge=0)
+    max_samples: int = Field(alias="maxSamples", ge=1, le=500)
+    max_new_tokens: int = Field(alias="maxNewTokens", ge=1, le=2048)
+    temperature: float = Field(ge=0, le=2)
+    top_p: float = Field(alias="topP", ge=0, le=1)
+    do_sample: bool = Field(alias="doSample")
+    compatibility_mode: bool = Field(alias="compatibilityMode")
+    compute_loss: bool = Field(alias="computeLoss")
+
+    model_config = {"populate_by_name": True}
+
+
+class EvaluationJobSpec(BaseModel):
+    schema_version: Literal[1] = Field(alias="schemaVersion")
+    kind: Literal["EVALUATION"]
+    job_id: str = Field(alias="jobId")
+    project_id: str = Field(alias="projectId")
+    evaluation_run_id: str = Field(alias="evaluationRunId")
+    base_model: dict[str, Any] = Field(alias="baseModel")
+    adapter: dict[str, Any]
+    dataset: dict[str, Any]
+    config: EvaluationRunConfig
+    output: dict[str, Any]
+
+    model_config = {"populate_by_name": True}
+
+    @field_validator("base_model")
+    @classmethod
+    def _validate_base_model(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("trustRemoteCode") is not False:
+            raise ValueError("trustRemoteCode must be false")
+        if value.get("provider") != "HUGGING_FACE":
+            raise ValueError("Only HUGGING_FACE provider is supported")
+        required = ("id", "modelId", "revision")
+        missing = [key for key in required if not value.get(key)]
+        if missing:
+            raise ValueError(f"baseModel missing required fields: {', '.join(missing)}")
+        return value
+
+    @field_validator("adapter")
+    @classmethod
+    def _validate_adapter(cls, value: dict[str, Any]) -> dict[str, Any]:
+        required = (
+            "adapterId",
+            "adapterVersionId",
+            "versionNumber",
+            "rootStorageKey",
+            "expectedBaseModelId",
+            "expectedBaseRevision",
+        )
+        missing = [key for key in required if key not in value or value[key] in (None, "")]
+        if missing:
+            raise ValueError(f"adapter missing required fields: {', '.join(missing)}")
+        return value
+
+    @field_validator("dataset")
+    @classmethod
+    def _validate_dataset(cls, value: dict[str, Any]) -> dict[str, Any]:
+        required = (
+            "datasetId",
+            "datasetVersionId",
+            "schemaType",
+            "contentFingerprint",
+            "evalStorageKey",
+            "rowCount",
+        )
+        missing = [key for key in required if key not in value or value[key] in (None, "")]
+        if missing:
+            raise ValueError(f"dataset missing required fields: {', '.join(missing)}")
+        if int(value["rowCount"]) < 1:
+            raise ValueError("dataset.rowCount must be >= 1")
+        schema_type = value.get("schemaType")
+        if schema_type not in {"CONVERSATIONAL", "PROMPT_COMPLETION"}:
+            raise ValueError(f"Unsupported dataset schemaType: {schema_type}")
+        return value
+
+    @field_validator("output")
+    @classmethod
+    def _validate_output(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not value.get("reportKey"):
+            raise ValueError("output.reportKey is required")
+        return value

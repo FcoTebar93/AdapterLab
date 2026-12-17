@@ -171,3 +171,24 @@ export {
   type AdapterVersionListResponse,
   type AdapterVersionStatus,
 } from './adapters/adapter.js';
+
+export {
+  CreateEvaluationRunRequestSchema,
+  EvaluationJobSpecSchema,
+  EvaluationReportResponseSchema,
+  EvaluationReportRowSchema,
+  EvaluationRunConfigSchema,
+  EvaluationRunListResponseSchema,
+  EvaluationRunSchema,
+  EvaluationRunStatusSchema,
+  EvaluationSummarySchema,
+  type CreateEvaluationRunRequest,
+  type EvaluationJobSpec,
+  type EvaluationReportResponse,
+  type EvaluationReportRow,
+  type EvaluationRun,
+  type EvaluationRunConfig,
+  type EvaluationRunListResponse,
+  type EvaluationRunStatus,
+  type EvaluationSummary,
+} from './evaluations/evaluation.js';
