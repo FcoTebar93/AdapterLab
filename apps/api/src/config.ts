@@ -18,6 +18,7 @@ const envSchema = z.object({
   ADAPTERLAB_LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+  // Primary UI origin; localhost ↔ 127.0.0.1 siblings are also allowed (see expandCorsOrigins).
   ADAPTERLAB_CORS_ORIGIN: z.string().url().default('http://127.0.0.1:5173'),
   ADAPTERLAB_DATA_DIR: z.string().default('~/.adapterlab/data'),
   ADAPTERLAB_MAX_UPLOAD_BYTES: z.coerce
@@ -43,11 +44,30 @@ const envSchema = z.object({
   HUGGING_FACE_HUB_TOKEN: z.string().optional(),
 });
 
+/** Allow both localhost and 127.0.0.1 for the same UI port (browsers treat them as distinct origins). */
+export function expandCorsOrigins(primary: string): string[] {
+  const origins = new Set<string>([primary]);
+  try {
+    const url = new URL(primary);
+    if (url.hostname === '127.0.0.1') {
+      url.hostname = 'localhost';
+      origins.add(url.origin);
+    } else if (url.hostname === 'localhost') {
+      url.hostname = '127.0.0.1';
+      origins.add(url.origin);
+    }
+  } catch {
+    // keep primary only
+  }
+  return [...origins];
+}
+
 export type AppConfig = {
   host: string;
   port: number;
   logLevel: z.infer<typeof envSchema>['ADAPTERLAB_LOG_LEVEL'];
   corsOrigin: string;
+  corsOrigins: string[];
   dataDir: string;
   maxUploadBytes: number;
   maxDatasetRows: number;
@@ -87,11 +107,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (data.ADAPTERLAB_HOST !== '127.0.0.1') {
     // Soft preference for loopback; still allow override for tunnels but warn via doctor.
   }
+  const corsOrigin = data.ADAPTERLAB_CORS_ORIGIN;
   return {
     host: data.ADAPTERLAB_HOST,
     port: data.ADAPTERLAB_PORT,
     logLevel: data.ADAPTERLAB_LOG_LEVEL,
-    corsOrigin: data.ADAPTERLAB_CORS_ORIGIN,
+    corsOrigin,
+    corsOrigins: expandCorsOrigins(corsOrigin),
     dataDir: expandHome(data.ADAPTERLAB_DATA_DIR),
     maxUploadBytes: data.ADAPTERLAB_MAX_UPLOAD_BYTES,
     maxDatasetRows: data.ADAPTERLAB_MAX_DATASET_ROWS,

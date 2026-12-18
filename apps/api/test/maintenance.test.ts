@@ -18,6 +18,7 @@ function baseConfig(dataDir: string): AppConfig {
     port: 8787,
     logLevel: 'info',
     corsOrigin: 'http://127.0.0.1:5173',
+    corsOrigins: ['http://127.0.0.1:5173', 'http://localhost:5173'],
     dataDir,
     maxUploadBytes: 32_000_000,
     maxDatasetRows: 100_000,

@@ -34,7 +34,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
 
   await app.register(configPlugin, { config: options.config });
   await app.register(cors, {
-    origin: app.config.corsOrigin,
+    origin: app.config.corsOrigins,
   });
   await app.register(sensible);
   await app.register(dbPlugin);

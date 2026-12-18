@@ -12,6 +12,9 @@ describe('API config', () => {
     expect(config.host).toBe('127.0.0.1');
     expect(config.port).toBe(8787);
     expect(config.corsOrigin).toBe('http://127.0.0.1:5173');
+    expect(config.corsOrigins).toEqual(
+      expect.arrayContaining(['http://127.0.0.1:5173', 'http://localhost:5173']),
+    );
     expect(config.dataDir).toContain('.adapterlab');
     expect(config.hfToken).toBeNull();
   });
