@@ -1,8 +1,13 @@
 import type { BaseModel, ModelSearchHit } from '@adapterlab/contracts';
 import { useEffect, useState, type FormEvent } from 'react';
 import { listResolvedModels, resolveModel, searchModels } from '../api/models';
+import { Banner } from '../components/Banner';
+import { EmptyState } from '../components/EmptyState';
+import { PageHeader } from '../components/PageHeader';
+import { useT } from '../state/locale';
 
 export function ModelsPage() {
+  const t = useT();
   const [query, setQuery] = useState('Qwen2.5');
   const [revision, setRevision] = useState('');
   const [hits, setHits] = useState<ModelSearchHit[]>([]);
@@ -11,6 +16,7 @@ export function ModelsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [searched, setSearched] = useState(false);
 
   async function refreshResolved(signal?: AbortSignal) {
     const items = await listResolvedModels(signal);
@@ -35,6 +41,7 @@ export function ModelsPage() {
       const response = await searchModels(query);
       setHits(response.items);
       setNote(response.note);
+      setSearched(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Search failed');
     } finally {
@@ -64,22 +71,18 @@ export function ModelsPage() {
 
   return (
     <main className="page">
-      <section className="hero">
-        <p className="eyebrow">Models</p>
-        <h1>Base models</h1>
-        <p className="lede">
-          Search Hugging Face metadata and pin an immutable revision. Browsing never downloads model
-          weights.
-        </p>
-      </section>
+      <PageHeader title={t('models.title')} lede={t('models.lede')} />
+
+      {error ? <Banner tone="error">{error}</Banner> : null}
+      {message ? <Banner tone="ok">{message}</Banner> : null}
 
       <section className="panel">
         <div className="panel-header">
-          <h2>Search & resolve</h2>
+          <h2>{t('models.search')}</h2>
         </div>
         <form className="stack-form" onSubmit={onSearch}>
           <label>
-            Query or model id
+            {t('models.query')}
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -88,16 +91,17 @@ export function ModelsPage() {
             />
           </label>
           <label>
-            Optional revision (branch/tag/sha)
+            {t('models.revision')}
             <input
               value={revision}
               onChange={(event) => setRevision(event.target.value)}
               placeholder="main"
             />
           </label>
+          <p className="muted">{t('models.revisionHelp')}</p>
           <div className="button-row">
             <button type="submit" disabled={busy || !query.trim()}>
-              Search metadata
+              {t('models.search')}
             </button>
             <button
               type="button"
@@ -105,22 +109,24 @@ export function ModelsPage() {
               disabled={busy || !query.trim()}
               onClick={() => void onResolve(query.trim(), revision)}
             >
-              Resolve & pin
+              {t('models.pin')}
             </button>
           </div>
         </form>
-        {note && <p className="muted">{note}</p>}
-        {message && <p className="ok-text">{message}</p>}
-        {error && <p className="form-error">{error}</p>}
+        {note ? <p className="muted">{note}</p> : null}
       </section>
 
       <section className="panel">
         <div className="panel-header">
-          <h2>Search results</h2>
-          <span className="muted">{hits.length} hits</span>
+          <h2>{t('models.query')}</h2>
+          <span className="muted">{t('common.total', { count: hits.length })}</span>
         </div>
         {hits.length === 0 ? (
-          <p className="muted">Run a search to list Hugging Face text-generation models.</p>
+          searched ? (
+            <EmptyState title={t('models.search')} />
+          ) : (
+            <p className="muted">{t('models.lede')}</p>
+          )
         ) : (
           <ul className="entity-list">
             {hits.map((hit) => (
@@ -129,7 +135,7 @@ export function ModelsPage() {
                   <strong>{hit.modelId}</strong>
                   <p className="muted">
                     {hit.pipelineTag || 'unknown pipeline'}
-                    {hit.gated ? ' · gated' : ''}
+                    {hit.gated ? ` · ${t('models.gated')}` : ''}
                     {hit.supportNotes ? ` · ${hit.supportNotes}` : ''}
                   </p>
                   <span
@@ -150,7 +156,7 @@ export function ModelsPage() {
                   disabled={busy}
                   onClick={() => void onResolve(hit.modelId, revision)}
                 >
-                  Pin revision
+                  {t('models.pin')}
                 </button>
               </li>
             ))}
@@ -160,11 +166,11 @@ export function ModelsPage() {
 
       <section className="panel">
         <div className="panel-header">
-          <h2>Pinned catalogue</h2>
-          <span className="muted">{resolved.length} revisions</span>
+          <h2>{t('models.catalog')}</h2>
+          <span className="muted">{t('common.total', { count: resolved.length })}</span>
         </div>
         {resolved.length === 0 ? (
-          <p className="muted">No revisions pinned yet.</p>
+          <EmptyState title={t('empty.noModels')} />
         ) : (
           <ul className="entity-list">
             {resolved.map((model) => (
@@ -177,7 +183,7 @@ export function ModelsPage() {
                     {model.architecture || 'architecture unknown'} · {model.supportStatus}
                     {model.license ? ` · ${model.license}` : ''}
                   </p>
-                  {model.supportNotes && <p className="muted">{model.supportNotes}</p>}
+                  {model.supportNotes ? <p className="muted">{model.supportNotes}</p> : null}
                 </div>
               </li>
             ))}

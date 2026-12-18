@@ -7,13 +7,18 @@ import {
   listDeployments,
   stopDeployment,
 } from '../api/deployments';
-import { getSelectedProjectId, listProjects } from '../api/projects';
+import { Banner } from '../components/Banner';
+import { EmptyState } from '../components/EmptyState';
+import { PageHeader } from '../components/PageHeader';
+import { ProjectGate } from '../components/ProjectGate';
+import { useT } from '../state/locale';
+import { useProject } from '../state/project';
 
 export function DeploymentsPage() {
-  const [projectId, setProjectId] = useState<string | null>(getSelectedProjectId());
-  const [projectName, setProjectName] = useState<string | null>(null);
+  const t = useT();
+  const { selectedId } = useProject();
   const [deployments, setDeployments] = useState<Deployment[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedDeploymentId, setSelectedDeploymentId] = useState<string | null>(null);
   const [adapters, setAdapters] = useState<Adapter[]>([]);
   const [versions, setVersions] = useState<AdapterVersion[]>([]);
   const [adapterId, setAdapterId] = useState('');
@@ -24,28 +29,23 @@ export function DeploymentsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const selected = deployments.find((item) => item.id === selectedId) ?? null;
+  const selected = deployments.find((item) => item.id === selectedDeploymentId) ?? null;
   const readyVersions = versions.filter((item) => item.status === 'READY');
 
   async function refresh(signal?: AbortSignal) {
-    const selectedProject = getSelectedProjectId();
-    setProjectId(selectedProject);
-    if (!selectedProject) {
+    if (!selectedId) {
       setDeployments([]);
-      setSelectedId(null);
-      setProjectName(null);
+      setSelectedDeploymentId(null);
       return;
     }
-    const projects = await listProjects(signal);
-    setProjectName(projects.find((item) => item.id === selectedProject)?.name ?? null);
     const [items, adapterItems] = await Promise.all([
-      listDeployments(selectedProject, signal),
-      listAdapters(selectedProject, signal),
+      listDeployments(selectedId, signal),
+      listAdapters(selectedId, signal),
     ]);
     setDeployments(items);
     setAdapters(adapterItems);
-    if (selectedId && items.some((item) => item.id === selectedId)) return;
-    setSelectedId(items[0]?.id ?? null);
+    if (selectedDeploymentId && items.some((item) => item.id === selectedDeploymentId)) return;
+    setSelectedDeploymentId(items[0]?.id ?? null);
   }
 
   useEffect(() => {
@@ -55,7 +55,7 @@ export function DeploymentsPage() {
       setError(err instanceof Error ? err.message : 'Failed to load deployments');
     });
     return () => controller.abort();
-  }, []);
+  }, [selectedId]);
 
   useEffect(() => {
     if (!adapterId) {
@@ -86,15 +86,15 @@ export function DeploymentsPage() {
 
   async function onDeploy(event: FormEvent) {
     event.preventDefault();
-    if (!projectId) return;
+    if (!selectedId) return;
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const deployment = await createDeployment(projectId, { adapterVersionId });
+      const deployment = await createDeployment(selectedId, { adapterVersionId });
       setMessage(`Deployment queued on port ${deployment.port ?? '…'}`);
       await refresh();
-      setSelectedId(deployment.id);
+      setSelectedDeploymentId(deployment.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Deploy failed');
     } finally {
@@ -135,166 +135,167 @@ export function DeploymentsPage() {
     }
   }
 
-  if (!projectId) {
-    return (
-      <main className="page">
-        <section className="hero">
-          <p className="eyebrow">Phase 8</p>
-          <h1>Deployments</h1>
-          <p className="lede">Select a project first to launch a local inference endpoint.</p>
-        </section>
-      </main>
-    );
-  }
-
   return (
-    <main className="page">
-      <section className="hero">
-        <p className="eyebrow">Phase 8 · {projectName}</p>
-        <h1>Deployments</h1>
-        <p className="lede">
-          Launch a loopback Transformers + PEFT endpoint for a READY adapter. One active
-          GPU-backed deployment per project; training and inference share a GPU lease.
-        </p>
-      </section>
+    <ProjectGate>
+      <main className="page">
+        <PageHeader title={t('deployments.title')} lede={t('deployments.lede')} />
 
-      {error ? <p className="banner error">{error}</p> : null}
-      {message ? <p className="banner ok">{message}</p> : null}
+        {error ? <Banner tone="error">{error}</Banner> : null}
+        {message ? <Banner tone="ok">{message}</Banner> : null}
 
-      <section className="panel">
-        <h2>Start deployment</h2>
-        <form className="stack-form" onSubmit={(event) => void onDeploy(event)}>
-          <label>
-            Adapter
-            <select value={adapterId} onChange={(e) => setAdapterId(e.target.value)} required>
-              <option value="">Select adapter</option>
-              {adapters.map((adapter) => (
-                <option key={adapter.id} value={adapter.id}>
-                  {adapter.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Adapter version
-            <select
-              value={adapterVersionId}
-              onChange={(e) => setAdapterVersionId(e.target.value)}
-              required
-            >
-              <option value="">Select READY version</option>
-              {readyVersions.map((version) => (
-                <option key={version.id} value={version.id}>
-                  v{version.versionNumber} · {version.lineage.baseModelRevision.slice(0, 8)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit" disabled={busy || !adapterVersionId}>
-            {busy ? 'Starting…' : 'Start local endpoint'}
-          </button>
-        </form>
-      </section>
-
-      <section className="panel">
-        <h2>History</h2>
-        {deployments.length === 0 ? (
-          <p className="muted">No deployments yet.</p>
-        ) : (
-          <ul className="list">
-            {deployments.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={item.id === selectedId ? 'list-item active' : 'list-item'}
-                  onClick={() => setSelectedId(item.id)}
-                >
-                  <strong>
-                    {item.status} · {item.endpointUrl ?? 'no endpoint'}
-                  </strong>
-                  <span>
-                    pid {item.processId ?? '—'} ·{' '}
-                    {item.health?.ok ? `healthy ${item.health.latencyMs?.toFixed(0)} ms` : '—'}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {selected ? (
         <section className="panel">
-          <h2>Deployment detail</h2>
-          <dl className="meta">
-            <div>
-              <dt>Status</dt>
-              <dd>{selected.status}</dd>
-            </div>
-            <div>
-              <dt>Endpoint</dt>
-              <dd>
-                <code>{selected.endpointUrl ?? '—'}</code>
-              </dd>
-            </div>
-            <div>
-              <dt>Runtime</dt>
-              <dd>{selected.runtime}</dd>
-            </div>
-            <div>
-              <dt>Health</dt>
-              <dd>
-                {selected.health
-                  ? `${selected.health.ok ? 'ok' : 'down'} · ${selected.health.detail ?? ''}`
-                  : '—'}
-              </dd>
-            </div>
-            {selected.failureMessage ? (
-              <div>
-                <dt>Failure</dt>
-                <dd>
-                  {selected.failureCode}: {selected.failureMessage}
-                </dd>
-              </div>
-            ) : null}
-          </dl>
-          <div className="stack">
-            <button
-              type="button"
-              onClick={() => void onStop()}
-              disabled={busy || ['STOPPED', 'FAILED', 'STOPPING'].includes(selected.status)}
-            >
-              Stop deployment
-            </button>
+          <div className="panel-header">
+            <h2>{t('deployments.start')}</h2>
           </div>
-        </section>
-      ) : null}
-
-      {selected && selected.status === 'RUNNING' ? (
-        <section className="panel">
-          <h2>Playground</h2>
-          <form className="stack-form" onSubmit={(event) => void onChat(event)}>
+          <form className="stack-form" onSubmit={(event) => void onDeploy(event)}>
             <label>
-              User message
-              <textarea
-                rows={4}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                required
-              />
+              {t('adapters.title')}
+              <select value={adapterId} onChange={(e) => setAdapterId(e.target.value)} required>
+                <option value="">Select adapter</option>
+                {adapters.map((adapter) => (
+                  <option key={adapter.id} value={adapter.id}>
+                    {adapter.name}
+                  </option>
+                ))}
+              </select>
             </label>
-            <button type="submit" disabled={busy}>
-              {busy ? 'Generating…' : 'Send chat completion'}
+            <label>
+              {t('training.version')}
+              <select
+                value={adapterVersionId}
+                onChange={(e) => setAdapterVersionId(e.target.value)}
+                required
+              >
+                <option value="">Select READY version</option>
+                {readyVersions.map((version) => (
+                  <option key={version.id} value={version.id}>
+                    v{version.versionNumber} · {version.lineage.baseModelRevision.slice(0, 8)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" disabled={busy || !adapterVersionId}>
+              {busy ? t('common.loading') : t('deployments.start')}
             </button>
           </form>
-          {reply !== null ? (
-            <div>
-              <h3>Assistant</h3>
-              <pre>{reply || '∅'}</pre>
-            </div>
-          ) : null}
         </section>
-      ) : null}
-    </main>
+
+        <section className="panel">
+          <div className="panel-header">
+            <h2>{t('training.tabRuns')}</h2>
+            <span className="muted">{t('common.total', { count: deployments.length })}</span>
+          </div>
+          {deployments.length === 0 ? (
+            <EmptyState title={t('empty.noDeployments')} />
+          ) : (
+            <ul className="entity-list">
+              {deployments.map((item) => {
+                const active = item.id === selectedDeploymentId;
+                return (
+                  <li key={item.id} className={active ? 'entity-item selected' : 'entity-item'}>
+                    <div>
+                      <strong>
+                        {item.status} · {item.endpointUrl ?? 'no endpoint'}
+                      </strong>
+                      <p className="muted">
+                        pid {item.processId ?? '—'} ·{' '}
+                        {item.health?.ok
+                          ? `healthy ${item.health.latencyMs?.toFixed(0)} ms`
+                          : '—'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => setSelectedDeploymentId(item.id)}
+                      disabled={active}
+                    >
+                      {t('common.open')}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {selected ? (
+          <section className="panel">
+            <div className="panel-header">
+              <h2>{t('common.details')}</h2>
+            </div>
+            <dl className="meta">
+              <div>
+                <dt>Status</dt>
+                <dd>{selected.status}</dd>
+              </div>
+              <div>
+                <dt>Endpoint</dt>
+                <dd>
+                  <code>{selected.endpointUrl ?? '—'}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Runtime</dt>
+                <dd>{selected.runtime}</dd>
+              </div>
+              <div>
+                <dt>Health</dt>
+                <dd>
+                  {selected.health
+                    ? `${selected.health.ok ? 'ok' : 'down'} · ${selected.health.detail ?? ''}`
+                    : '—'}
+                </dd>
+              </div>
+              {selected.failureMessage ? (
+                <div>
+                  <dt>Failure</dt>
+                  <dd>
+                    {selected.failureCode}: {selected.failureMessage}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+            <div className="button-row">
+              <button
+                type="button"
+                onClick={() => void onStop()}
+                disabled={busy || ['STOPPED', 'FAILED', 'STOPPING'].includes(selected.status)}
+              >
+                {t('deployments.stop')}
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {selected && selected.status === 'RUNNING' ? (
+          <section className="panel">
+            <div className="panel-header">
+              <h2>{t('deployments.chat')}</h2>
+            </div>
+            <form className="stack-form" onSubmit={(event) => void onChat(event)}>
+              <label>
+                {t('deployments.prompt')}
+                <textarea
+                  rows={4}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  required
+                />
+              </label>
+              <button type="submit" disabled={busy}>
+                {busy ? t('common.loading') : t('deployments.send')}
+              </button>
+            </form>
+            {reply !== null ? (
+              <div>
+                <h3>Assistant</h3>
+                <pre className="code-block">{reply || '∅'}</pre>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+      </main>
+    </ProjectGate>
   );
 }

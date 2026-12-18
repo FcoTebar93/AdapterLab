@@ -30,7 +30,7 @@ type NebulaBlob = {
   phase: number;
 };
 
-const PALETTE = ['#8052ff', '#ffb829', '#15846e', '#c44dff', '#3d8bff', '#5ef0c8', '#a78bfa'];
+const PALETTE = ['#e6a23c', '#2f9e7b', '#f2efe8', '#c48a2e', '#5ec4a0', '#a8a59c', '#d4b06a'];
 
 function hash(n: number): number {
   const x = Math.sin(n * 127.1) * 43758.5453;

@@ -1,46 +1,20 @@
-import type { Project } from '@adapterlab/contracts';
-import { useEffect, useState, type FormEvent } from 'react';
-import {
-  createProject,
-  deleteProject,
-  getSelectedProjectId,
-  listProjects,
-  setSelectedProjectId,
-} from '../api/projects';
+import { useState, type FormEvent } from 'react';
+import { createProject, deleteProject } from '../api/projects';
+import { Banner } from '../components/Banner';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { EmptyState } from '../components/EmptyState';
+import { PageHeader } from '../components/PageHeader';
+import { useT } from '../state/locale';
+import { useProject } from '../state/project';
 
 export function ProjectsPage() {
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(getSelectedProjectId());
+  const t = useT();
+  const { projects, selectedId, selectProject, refresh, error: loadError } = useProject();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  async function refresh(signal?: AbortSignal) {
-    const items = await listProjects(signal);
-    setProjects(items);
-    const current = getSelectedProjectId();
-    if (current && items.some((item) => item.id === current)) {
-      setSelectedId(current);
-      return;
-    }
-    if (items[0]) {
-      setSelectedProjectId(items[0].id);
-      setSelectedId(items[0].id);
-    } else {
-      setSelectedProjectId(null);
-      setSelectedId(null);
-    }
-  }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void refresh(controller.signal).catch((err: unknown) => {
-      if (controller.signal.aborted) return;
-      setError(err instanceof Error ? err.message : 'Failed to load projects');
-    });
-    return () => controller.abort();
-  }, []);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -53,32 +27,26 @@ export function ProjectsPage() {
       });
       setName('');
       setDescription('');
-      setSelectedProjectId(project.id);
-      setSelectedId(project.id);
+      selectProject(project.id);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create project');
+      setError(err instanceof Error ? err.message : t('projects.createError'));
     } finally {
       setBusy(false);
     }
   }
 
-  async function onSelect(id: string) {
-    setSelectedProjectId(id);
-    setSelectedId(id);
-  }
-
-  async function onDelete(id: string) {
+  async function onConfirmDelete() {
+    if (!pendingDelete) return;
     setBusy(true);
     setError(null);
     try {
-      await deleteProject(id);
-      if (getSelectedProjectId() === id) {
-        setSelectedProjectId(null);
-      }
+      await deleteProject(pendingDelete.id);
+      if (selectedId === pendingDelete.id) selectProject(null);
+      setPendingDelete(null);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete project');
+      setError(err instanceof Error ? err.message : t('projects.deleteError'));
     } finally {
       setBusy(false);
     }
@@ -86,53 +54,47 @@ export function ProjectsPage() {
 
   return (
     <main className="page">
-      <section className="hero">
-        <p className="eyebrow">Projects</p>
-        <h1>Projects</h1>
-        <p className="lede">
-          Create and select a local project. Datasets and future training runs are scoped to the
-          selected project.
-        </p>
-      </section>
+      <PageHeader title={t('projects.title')} lede={t('projects.lede')} />
+
+      {(error || loadError) && <Banner tone="error">{error ?? loadError ?? ''}</Banner>}
 
       <section className="panel">
         <div className="panel-header">
-          <h2>Create project</h2>
+          <h2>{t('projects.createTitle')}</h2>
         </div>
         <form className="stack-form" onSubmit={onCreate}>
           <label>
-            Name
+            {t('projects.name')}
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
               maxLength={120}
               required
-              placeholder="my-lora-lab"
+              placeholder={t('projects.namePlaceholder')}
             />
           </label>
           <label>
-            Description
+            {t('projects.description')}
             <textarea
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               rows={3}
-              placeholder="Optional notes"
+              placeholder={t('projects.descriptionPlaceholder')}
             />
           </label>
           <button type="submit" disabled={busy || !name.trim()}>
-            Create project
+            {t('common.create')}
           </button>
         </form>
-        {error && <p className="form-error">{error}</p>}
       </section>
 
       <section className="panel">
         <div className="panel-header">
-          <h2>Your projects</h2>
-          <span className="muted">{projects.length} total</span>
+          <h2>{t('projects.listTitle')}</h2>
+          <span className="muted">{t('common.total', { count: projects.length })}</span>
         </div>
         {projects.length === 0 ? (
-          <p className="muted">No projects yet. Create one to continue.</p>
+          <EmptyState title={t('empty.noProjects')} />
         ) : (
           <ul className="entity-list">
             {projects.map((project) => {
@@ -141,25 +103,25 @@ export function ProjectsPage() {
                 <li key={project.id} className={selected ? 'entity-item selected' : 'entity-item'}>
                   <div>
                     <strong>{project.name}</strong>
-                    <p className="muted">{project.description || 'No description'}</p>
-                    {selected && <span className="badge status-ok">Selected</span>}
+                    <p className="muted">{project.description || t('common.noDescription')}</p>
+                    {selected && <span className="badge status-ok">{t('common.selected')}</span>}
                   </div>
                   <div className="entity-actions">
                     <button
                       type="button"
                       className="ghost"
-                      onClick={() => void onSelect(project.id)}
+                      onClick={() => selectProject(project.id)}
                       disabled={selected}
                     >
-                      Select
+                      {t('common.select')}
                     </button>
                     <button
                       type="button"
                       className="danger"
-                      onClick={() => void onDelete(project.id)}
+                      onClick={() => setPendingDelete({ id: project.id, name: project.name })}
                       disabled={busy}
                     >
-                      Delete
+                      {t('common.delete')}
                     </button>
                   </div>
                 </li>
@@ -168,6 +130,16 @@ export function ProjectsPage() {
           </ul>
         )}
       </section>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        message={t('projects.confirmDelete', { name: pendingDelete?.name ?? '' })}
+        confirmLabel={t('common.delete')}
+        danger
+        busy={busy}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void onConfirmDelete()}
+      />
     </main>
   );
 }

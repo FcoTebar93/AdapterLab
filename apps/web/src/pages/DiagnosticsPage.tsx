@@ -2,6 +2,10 @@ import type { ComputeTarget, SystemCapabilitiesResponse } from '@adapterlab/cont
 import { useEffect, useState } from 'react';
 import { listComputeTargets, registerRemoteAgent, revokeRemoteAgent } from '../api/agents';
 import { fetchSystemCapabilities } from '../api/system';
+import { Banner } from '../components/Banner';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PageHeader } from '../components/PageHeader';
+import { useT } from '../state/locale';
 
 type State =
   | { kind: 'loading' }
@@ -15,12 +19,14 @@ function statusClass(status: string): string {
 }
 
 export function DiagnosticsPage() {
+  const t = useT();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [targets, setTargets] = useState<ComputeTarget[]>([]);
   const [agentName, setAgentName] = useState('gpu-box-1');
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [agentError, setAgentError] = useState<string | null>(null);
   const [agentBusy, setAgentBusy] = useState(false);
+  const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -67,11 +73,13 @@ export function DiagnosticsPage() {
     }
   }
 
-  async function onRevoke(id: string) {
+  async function onConfirmRevoke() {
+    if (!pendingRevokeId) return;
     setAgentBusy(true);
     setAgentError(null);
     try {
-      await revokeRemoteAgent(id);
+      await revokeRemoteAgent(pendingRevokeId);
+      setPendingRevokeId(null);
       setTargets(await listComputeTargets());
     } catch (error) {
       setAgentError(error instanceof Error ? error.message : 'Failed to revoke agent');
@@ -82,35 +90,21 @@ export function DiagnosticsPage() {
 
   return (
     <main className="page">
-      <section className="hero">
-        <p className="eyebrow">System</p>
-        <h1>Diagnostics</h1>
-        <p className="lede">
-          Honest hardware reporting for the local compute target. CUDA gaps are explained instead of
-          silently pretending GPU training is available.
-        </p>
-      </section>
+      <PageHeader title={t('diagnostics.title')} lede={t('diagnostics.lede')} />
 
-      {state.kind === 'loading' && <p className="muted">Loading capabilities…</p>}
-      {state.kind === 'error' && (
-        <section className="panel">
-          <div className="health-card status-error">
-            <strong>Capabilities unavailable</strong>
-            <p>{state.message}</p>
-          </div>
-        </section>
-      )}
+      {state.kind === 'loading' && <p className="muted">{t('common.loading')}</p>}
+      {state.kind === 'error' && <Banner tone="error">{state.message}</Banner>}
 
       {state.kind === 'ok' && (
         <>
           <section className="panel">
             <div className="panel-header">
-              <h2>Local compute target</h2>
-              {state.data.computeTarget && (
+              <h2>{t('diagnostics.hardware')}</h2>
+              {state.data.computeTarget ? (
                 <span className={`badge ${statusClass(state.data.computeTarget.status)}`}>
                   {state.data.computeTarget.status}
                 </span>
-              )}
+              ) : null}
             </div>
             {!state.data.computeTarget || !state.data.hardware ? (
               <div className="health-card status-degraded">
@@ -131,18 +125,16 @@ export function DiagnosticsPage() {
                 </div>
                 <div className="health-row">
                   <span>Last heartbeat</span>
-                  <span className="muted">
-                    {state.data.computeTarget.lastHeartbeatAt ?? 'never'}
-                  </span>
+                  <span className="muted">{state.data.computeTarget.lastHeartbeatAt ?? 'never'}</span>
                 </div>
               </div>
             )}
           </section>
 
-          {state.data.hardware && (
+          {state.data.hardware ? (
             <section className="panel">
               <div className="panel-header">
-                <h2>Hardware probe</h2>
+                <h2>{t('diagnostics.hardware')}</h2>
                 <span className="muted">{state.data.hardware.probedAt}</span>
               </div>
               <div className="metric-grid">
@@ -210,7 +202,7 @@ export function DiagnosticsPage() {
                 </div>
               </div>
             </section>
-          )}
+          ) : null}
 
           <section className="panel">
             <div className="panel-header">
@@ -229,26 +221,28 @@ export function DiagnosticsPage() {
                 </li>
               ))}
             </ul>
-            {state.data.notes.length > 0 && (
+            {state.data.notes.length > 0 ? (
               <ul className="error-list">
                 {state.data.notes.map((note) => (
                   <li key={note}>{note}</li>
                 ))}
               </ul>
-            )}
+            ) : null}
           </section>
 
           <section className="panel">
-            <h2>Remote agents</h2>
+            <div className="panel-header">
+              <h2>{t('diagnostics.agents')}</h2>
+            </div>
             <p className="muted">
               Register a revocable outbound agent token for a remote GPU host. See{' '}
               <code>services/remote-agent/README.md</code>.
             </p>
-            {agentError ? <p className="banner error">{agentError}</p> : null}
+            {agentError ? <Banner tone="error">{agentError}</Banner> : null}
             {issuedToken ? (
-              <p className="banner ok">
-                Save this token now (shown once): <code>{issuedToken}</code>
-              </p>
+              <Banner tone="ok">
+                {`Save this token now (shown once): ${issuedToken}`}
+              </Banner>
             ) : null}
             <form
               className="stack-form"
@@ -267,40 +261,51 @@ export function DiagnosticsPage() {
                 />
               </label>
               <button type="submit" disabled={agentBusy}>
-                {agentBusy ? 'Working…' : 'Register remote agent'}
+                {agentBusy ? t('common.loading') : t('diagnostics.register')}
               </button>
             </form>
-            <ul className="list">
+            <ul className="entity-list">
               {targets
                 .filter((item) => item.providerType === 'REMOTE_AGENT')
                 .map((item) => (
-                  <li key={item.id}>
-                    <div className="list-item">
+                  <li key={item.id} className="entity-item">
+                    <div>
                       <strong>
                         {item.name} · {item.status}
                       </strong>
-                      <span>
+                      <p className="muted">
                         {item.tokenPrefix ?? 'revoked'}… · heartbeat{' '}
                         {item.lastHeartbeatAt
                           ? new Date(item.lastHeartbeatAt).toLocaleString()
                           : 'never'}
-                      </span>
-                      {item.status !== 'REVOKED' ? (
-                        <button
-                          type="button"
-                          disabled={agentBusy}
-                          onClick={() => void onRevoke(item.id)}
-                        >
-                          Revoke
-                        </button>
-                      ) : null}
+                      </p>
                     </div>
+                    {item.status !== 'REVOKED' ? (
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={agentBusy}
+                        onClick={() => setPendingRevokeId(item.id)}
+                      >
+                        {t('diagnostics.revoke')}
+                      </button>
+                    ) : null}
                   </li>
                 ))}
             </ul>
           </section>
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingRevokeId)}
+        message={t('diagnostics.revoke')}
+        confirmLabel={t('diagnostics.revoke')}
+        danger
+        busy={agentBusy}
+        onCancel={() => setPendingRevokeId(null)}
+        onConfirm={() => void onConfirmRevoke()}
+      />
     </main>
   );
 }
