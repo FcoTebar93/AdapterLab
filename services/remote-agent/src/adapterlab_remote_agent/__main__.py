@@ -5,6 +5,7 @@ import logging
 import time
 
 from adapterlab_worker.hardware import probe_hardware
+from adapterlab_worker.training.engine import TransformersPeftSftEngine
 
 from adapterlab_remote_agent import __version__
 from adapterlab_remote_agent.client import AgentApiClient
@@ -34,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
         settings = settings.model_copy(update={"once": True})
 
     client = AgentApiClient(settings.api_base_url, settings.agent_token)
+    engine = TransformersPeftSftEngine()
     logger = logging.getLogger("adapterlab_remote_agent")
     try:
         while True:
@@ -51,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             client.heartbeat(capabilities, status="BUSY")
             kind = str(job.get("kind"))
             if kind == "TRAINING":
-                run_training_job(client, job=job, data_dir=settings.data_dir)
+                run_training_job(client, job=job, data_dir=settings.data_dir, engine=engine)
             else:
                 client.update_status(
                     str(job["id"]),

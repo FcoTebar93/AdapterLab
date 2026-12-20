@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from adapterlab_worker.contracts import EvaluationJobSpec
 from adapterlab_worker.evaluation.engine import EvaluationEngine
 from adapterlab_worker.evaluation.prompts import extract_prompt_and_reference
 from adapterlab_worker.evaluation.report import build_summary, write_report_jsonl
-from adapterlab_worker.contracts import EvaluationJobSpec
-import json
 
 
 class _FakeTokenizer:
@@ -82,7 +82,6 @@ def test_engine_validate_revision_mismatch(tmp_path: Path) -> None:
     payload["adapter"]["expectedBaseRevision"] = "deadbeef"
     payload["baseModel"]["revision"] = "cafebabe"
     payload["config"]["compatibilityMode"] = False
-    # Point artifacts at missing paths under tmp
     payload["dataset"]["evalStorageKey"] = "missing/eval.jsonl"
     payload["adapter"]["rootStorageKey"] = "missing/adapter"
     spec = EvaluationJobSpec.model_validate(payload)

@@ -14,7 +14,9 @@ def build_summary(rows: list[dict[str, Any]], *, notes: list[str] | None = None)
     adapter_latency_total = sum(float(row["adapterLatencyMs"]) for row in rows)
 
     base_losses = [float(row["baseLoss"]) for row in rows if row.get("baseLoss") is not None]
-    adapter_losses = [float(row["adapterLoss"]) for row in rows if row.get("adapterLoss") is not None]
+    adapter_losses = [
+        float(row["adapterLoss"]) for row in rows if row.get("adapterLoss") is not None
+    ]
 
     def avg(values: list[float]) -> float | None:
         if not values:
@@ -33,10 +35,12 @@ def build_summary(rows: list[dict[str, Any]], *, notes: list[str] | None = None)
     adapter_loss_avg = avg(adapter_losses)
     summary_notes = list(notes or [])
     summary_notes.append(
-        "Side-by-side outputs are for qualitative comparison; AdapterLab does not invent an objective quality score."
+        "Side-by-side outputs are for qualitative comparison; "
+        "AdapterLab does not invent an objective quality score."
     )
     summary_notes.append(
-        "GPU generation can be nondeterministic even with a fixed seed; audit seed and config from the run record."
+        "GPU generation can be nondeterministic even with a fixed seed; "
+        "audit seed and config from the run record."
     )
 
     return {

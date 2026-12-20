@@ -18,6 +18,14 @@ type Checklist = {
   deploy: boolean;
 };
 
+async function optionalLoad<T>(loader: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await loader();
+  } catch {
+    return fallback;
+  }
+}
+
 export function HomePage() {
   const t = useT();
   const { selectedId, projects, loading } = useProject();
@@ -39,30 +47,35 @@ export function HomePage() {
       let train = false;
       let adapter = false;
       let deploy = false;
-      try {
-        const models = await listResolvedModels(controller.signal);
-        model = models.length > 0;
-      } catch {
-        /* ignore */
-      }
+      const models = await optionalLoad(() => listResolvedModels(controller.signal), []);
+      model = models.length > 0;
       if (selectedId) {
-        try {
-          const [datasets, runs, adapters, deployments] = await Promise.all([
-            listDatasets(selectedId, controller.signal),
-            listTrainingRuns(selectedId, controller.signal),
-            listAdapters(selectedId, controller.signal),
-            listDeployments(selectedId, controller.signal),
-          ]);
-          train = runs.length > 0;
-          adapter = adapters.length > 0;
-          deploy = deployments.length > 0;
-          if (datasets[0]) {
-            const versions = await listDatasetVersions(datasets[0].id, controller.signal);
-            dataset = versions.some((item) => item.status === 'READY');
-          }
-        } catch {
-          /* ignore */
-        }
+        const projectState = await optionalLoad(
+          async () => {
+            const [datasets, runs, adapters, deployments] = await Promise.all([
+              listDatasets(selectedId, controller.signal),
+              listTrainingRuns(selectedId, controller.signal),
+              listAdapters(selectedId, controller.signal),
+              listDeployments(selectedId, controller.signal),
+            ]);
+            let hasReadyDataset = false;
+            if (datasets[0]) {
+              const versions = await listDatasetVersions(datasets[0].id, controller.signal);
+              hasReadyDataset = versions.some((item) => item.status === 'READY');
+            }
+            return {
+              dataset: hasReadyDataset,
+              train: runs.length > 0,
+              adapter: adapters.length > 0,
+              deploy: deployments.length > 0,
+            };
+          },
+          { dataset: false, train: false, adapter: false, deploy: false },
+        );
+        dataset = projectState.dataset;
+        train = projectState.train;
+        adapter = projectState.adapter;
+        deploy = projectState.deploy;
       }
       if (!controller.signal.aborted) {
         setChecklist({ project: hasProject, model, dataset, train, adapter, deploy });

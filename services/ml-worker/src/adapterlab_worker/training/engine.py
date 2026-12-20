@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from adapterlab_worker.contracts import TrainingJobSpec
 from adapterlab_worker.training.dataset_adapter import build_text_dataset
@@ -106,7 +107,8 @@ class TransformersPeftSftEngine:
         if not cuda_available:
             errors.append(
                 "QLoRA requires CUDA. This is a capability/preflight failure, not a training OOM. "
-                "Use quantizationMode NONE for CPU LoRA, or attach an NVIDIA GPU with a CUDA PyTorch build."
+                "Use quantizationMode NONE for CPU LoRA, or attach an NVIDIA GPU "
+                "with a CUDA PyTorch build."
             )
             return ValidationResult(
                 ok=False,
@@ -168,8 +170,10 @@ class TransformersPeftSftEngine:
         )
         if gpu_memory_mb is not None and estimate["estimatedTotalMb"] > gpu_memory_mb * 0.9:
             warnings.append(
-                f"Estimated QLoRA footprint ({estimate['estimatedTotalMb']} MB) is close to or above "
-                f"reported GPU memory ({gpu_memory_mb} MB). The run may still hit a training-time OOM."
+                f"Estimated QLoRA footprint ({estimate['estimatedTotalMb']} MB) "
+                "is close to or above "
+                f"reported GPU memory ({gpu_memory_mb} MB). "
+                "The run may still hit a training-time OOM."
             )
 
         return ValidationResult(
@@ -268,7 +272,9 @@ class TransformersPeftSftEngine:
         try:
             model = AutoModelForCausalLM.from_pretrained(model_id, **model_kwargs)
         except torch.cuda.OutOfMemoryError as exc:
-            raise RuntimeError(f"TRAINING_OOM: CUDA out of memory while loading model: {exc}") from exc
+            raise RuntimeError(
+                f"TRAINING_OOM: CUDA out of memory while loading model: {exc}"
+            ) from exc
 
         if use_qlora:
             model = prepare_model_for_kbit_training(model)
@@ -353,7 +359,13 @@ class TransformersPeftSftEngine:
             **{k: v for k, v in sft_kwargs.items() if k in sft_params or k == "output_dir"}
         )
 
-        on_progress({"phase": "train_start", "trainRows": len(train_ds), "quantizationMode": quant_mode})
+        on_progress(
+            {
+                "phase": "train_start",
+                "trainRows": len(train_ds),
+                "quantizationMode": quant_mode,
+            }
+        )
         trainer_kwargs: dict[str, Any] = {
             "model": model,
             "args": sft_args,

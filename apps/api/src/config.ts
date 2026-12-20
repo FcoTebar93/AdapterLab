@@ -18,7 +18,6 @@ const envSchema = z.object({
   ADAPTERLAB_LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
-  // Primary UI origin; localhost ↔ 127.0.0.1 siblings are also allowed (see expandCorsOrigins).
   ADAPTERLAB_CORS_ORIGIN: z.string().url().default('http://127.0.0.1:5173'),
   ADAPTERLAB_DATA_DIR: z.string().default('~/.adapterlab/data'),
   ADAPTERLAB_MAX_UPLOAD_BYTES: z.coerce
@@ -57,7 +56,7 @@ export function expandCorsOrigins(primary: string): string[] {
       origins.add(url.origin);
     }
   } catch {
-    // keep primary only
+    return [primary];
   }
   return [...origins];
 }
@@ -103,9 +102,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (data.ADAPTERLAB_INFERENCE_HOST !== '127.0.0.1') {
     throw new Error('ADAPTERLAB_INFERENCE_HOST must be 127.0.0.1 in v1 (loopback only)');
-  }
-  if (data.ADAPTERLAB_HOST !== '127.0.0.1') {
-    // Soft preference for loopback; still allow override for tunnels but warn via doctor.
   }
   const corsOrigin = data.ADAPTERLAB_CORS_ORIGIN;
   return {

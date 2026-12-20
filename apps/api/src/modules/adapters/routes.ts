@@ -104,6 +104,7 @@ export const adapterRoutes: FastifyPluginAsync = async (app) => {
       const { result, zipBuffer } = await exportAdapterVersion(
         app.drizzle,
         app.config.dataDir,
+        app.container.storage,
         id,
         format,
       );
@@ -135,7 +136,13 @@ export const adapterRoutes: FastifyPluginAsync = async (app) => {
       const query = request.query as { format?: string };
       const format = (query.format?.toUpperCase() === 'FOLDER' ? 'FOLDER' : 'ZIP') as AdapterExportFormat;
       try {
-        const { result } = await exportAdapterVersion(app.drizzle, app.config.dataDir, id, format);
+        const { result } = await exportAdapterVersion(
+          app.drizzle,
+          app.config.dataDir,
+          app.container.storage,
+          id,
+          format,
+        );
         return result;
       } catch (error) {
         return mapAdapterError(app, error);

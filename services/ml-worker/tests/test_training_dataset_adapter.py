@@ -14,8 +14,18 @@ class _FakeTokenizer:
 def test_load_and_render_conversational(tmp_path: Path) -> None:
     path = tmp_path / "train.jsonl"
     rows = [
-        {"messages": [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]},
-        {"messages": [{"role": "user", "content": "Bye"}, {"role": "assistant", "content": "Later"}]},
+        {
+            "messages": [
+                {"role": "user", "content": "Hi"},
+                {"role": "assistant", "content": "Hello"},
+            ]
+        },
+        {
+            "messages": [
+                {"role": "user", "content": "Bye"},
+                {"role": "assistant", "content": "Later"},
+            ]
+        },
     ]
     path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
     loaded = load_jsonl_rows(path)

@@ -43,7 +43,7 @@ export function openJobEventStream(
       const parsed = JSON.parse(raw.data) as JobEvent;
       handlers.onEvent(parsed);
     } catch {
-      // ignore malformed frames
+      return;
     }
   };
 

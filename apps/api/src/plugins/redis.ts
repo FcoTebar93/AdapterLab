@@ -8,13 +8,13 @@ declare module 'fastify' {
   }
 }
 
+const REDIS_LAZY_CONNECT = true;
+
 async function redisPlugin(app: FastifyInstance): Promise<void> {
-  // Lazy connect so the API process can start even when Redis is temporarily down.
-  // GET /system/health reports dependency status honestly.
   const redis = new Redis(app.config.redisUrl, {
     maxRetriesPerRequest: 1,
     enableReadyCheck: true,
-    lazyConnect: true,
+    lazyConnect: REDIS_LAZY_CONNECT,
     retryStrategy: () => null,
   });
 

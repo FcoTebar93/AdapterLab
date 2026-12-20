@@ -8,17 +8,15 @@ from typing import Any
 
 import psycopg
 
-from adapterlab_worker.contracts import TrainingJobSpec
-from adapterlab_worker.db import (
-    append_event,
-    append_metric,
-    heartbeat,
-    is_cancel_requested,
-    register_adapter_version,
-    update_job_status,
-    update_training_run,
+from adapterlab_worker.adapters.gpu_lock import FileGpuLock
+from adapterlab_worker.adapters.postgres_stores import (
+    PostgresAdapterRegistry,
+    PostgresJobStore,
+    PostgresTrainingRunStore,
 )
-from adapterlab_worker.gpu_lease import GpuLeaseError, acquire_gpu_lease, release_gpu_lease
+from adapterlab_worker.contracts import TrainingJobSpec
+from adapterlab_worker.domain.ports import GpuLock, TrainingEngine
+from adapterlab_worker.gpu_lease import GpuLeaseError
 from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.settings import WorkerSettings
 from adapterlab_worker.training.artifacts import write_adapterlab_manifest
@@ -73,21 +71,25 @@ def execute_training_job(
     job_id: str,
     worker_id: str,
     payload: dict[str, Any],
+    engine: TrainingEngine | None = None,
+    gpu_lock: GpuLock | None = None,
 ) -> None:
     spec = TrainingJobSpec.model_validate(payload)
-    engine = TransformersPeftSftEngine()
+    engine = engine or TransformersPeftSftEngine()
+    gpu_lock = gpu_lock or FileGpuLock()
+    jobs = PostgresJobStore(conn)
+    training_runs = PostgresTrainingRunStore(conn)
+    adapters = PostgresAdapterRegistry(conn)
     environment = _environment_snapshot()
 
-    update_training_run(
-        conn,
+    training_runs.update_training_run(
         spec.training_run_id,
         status="PREPARING",
         environment=environment,
         started=True,
     )
-    update_job_status(conn, job_id, "PREPARING", worker_id=worker_id, heartbeat=True)
-    append_event(
-        conn,
+    jobs.update_job_status(job_id, "PREPARING", worker_id=worker_id, heartbeat=True)
+    jobs.append_event(
         job_id,
         "LOG",
         {"message": "Training preflight started", "environment": environment},
@@ -102,20 +104,18 @@ def execute_training_job(
         parameter_count=None,
     )
     for warning in validation.warnings:
-        append_event(conn, job_id, "WARNING", {"message": warning})
+        jobs.append_event(job_id, "WARNING", {"message": warning})
     if not validation.ok:
         message = "; ".join(validation.errors)
         failure_code = validation.error_code or "PREFLIGHT_FAILED"
-        update_training_run(
-            conn,
+        training_runs.update_training_run(
             spec.training_run_id,
             status="FAILED",
             failure_code=failure_code,
             failure_message=message,
             finished=True,
         )
-        update_job_status(
-            conn,
+        jobs.update_job_status(
             job_id,
             "FAILED",
             error_code=failure_code,
@@ -133,27 +133,27 @@ def execute_training_job(
         **environment,
         "quantization": resolved_quant,
     }
-    update_training_run(conn, spec.training_run_id, status="PREPARING", environment=environment)
+    training_runs.update_training_run(
+        spec.training_run_id, status="PREPARING", environment=environment
+    )
 
-    if is_cancel_requested(conn, job_id):
-        update_training_run(conn, spec.training_run_id, status="CANCELLED", finished=True)
-        update_job_status(conn, job_id, "CANCELLED", worker_id=worker_id)
+    if jobs.is_cancel_requested(job_id):
+        training_runs.update_training_run(spec.training_run_id, status="CANCELLED", finished=True)
+        jobs.update_job_status(job_id, "CANCELLED", worker_id=worker_id)
         return
 
     try:
-        acquire_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+        gpu_lock.acquire(settings.data_dir, "TRAINING", spec.training_run_id)
     except GpuLeaseError as exc:
         message = str(exc)
-        update_training_run(
-            conn,
+        training_runs.update_training_run(
             spec.training_run_id,
             status="FAILED",
             failure_code="GPU_LEASE_HELD",
             failure_message=message,
             finished=True,
         )
-        update_job_status(
-            conn,
+        jobs.update_job_status(
             job_id,
             "FAILED",
             error_code="GPU_LEASE_HELD",
@@ -168,18 +168,18 @@ def execute_training_job(
     staging_root.mkdir(parents=True, exist_ok=True)
 
     def cancel_check() -> bool:
-        heartbeat(conn, job_id, worker_id, settings.job_lease_seconds)
-        return is_cancel_requested(conn, job_id)
+        jobs.heartbeat(job_id, worker_id, settings.job_lease_seconds)
+        return jobs.is_cancel_requested(job_id)
 
     def on_progress(payload_event: dict[str, Any]) -> None:
-        heartbeat(conn, job_id, worker_id, settings.job_lease_seconds)
-        append_event(conn, job_id, "PROGRESS", payload_event)
+        jobs.heartbeat(job_id, worker_id, settings.job_lease_seconds)
+        jobs.append_event(job_id, "PROGRESS", payload_event)
 
     def on_metric(name: str, value: float, step: int | None) -> None:
-        append_metric(conn, job_id, name, value, step=step)
+        jobs.append_metric(job_id, name, value, step=step)
 
-    update_training_run(conn, spec.training_run_id, status="RUNNING")
-    update_job_status(conn, job_id, "RUNNING", worker_id=worker_id, heartbeat=True)
+    training_runs.update_training_run(spec.training_run_id, status="RUNNING")
+    jobs.update_job_status(job_id, "RUNNING", worker_id=worker_id, heartbeat=True)
 
     try:
         result = engine.run(
@@ -194,16 +194,14 @@ def execute_training_job(
     except Exception as exc:  # noqa: BLE001
         logger.exception("Training job %s failed", job_id)
         error_code, message = _classify_training_error(exc)
-        update_training_run(
-            conn,
+        training_runs.update_training_run(
             spec.training_run_id,
             status="FAILED",
             failure_code=error_code,
             failure_message=message,
             finished=True,
         )
-        update_job_status(
-            conn,
+        jobs.update_job_status(
             job_id,
             "FAILED",
             error_code=error_code,
@@ -212,24 +210,26 @@ def execute_training_job(
         )
         shutil.rmtree(staging_root, ignore_errors=True)
         try:
-            release_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+            gpu_lock.release(settings.data_dir, "TRAINING", spec.training_run_id)
         except GpuLeaseError:
             logger.warning("Failed to release GPU lease after training error", exc_info=True)
         return
 
-    if result.cancelled or is_cancel_requested(conn, job_id):
-        update_training_run(conn, spec.training_run_id, status="CANCELLED", finished=True)
-        update_job_status(conn, job_id, "CANCELLED", worker_id=worker_id)
+    if result.cancelled or jobs.is_cancel_requested(job_id):
+        training_runs.update_training_run(spec.training_run_id, status="CANCELLED", finished=True)
+        jobs.update_job_status(job_id, "CANCELLED", worker_id=worker_id)
         shutil.rmtree(staging_root, ignore_errors=True)
         try:
-            release_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+            gpu_lock.release(settings.data_dir, "TRAINING", spec.training_run_id)
         except GpuLeaseError:
             logger.warning("Failed to release GPU lease after cancel", exc_info=True)
         return
 
-    update_job_status(conn, job_id, "FINALIZING", worker_id=worker_id, heartbeat=True)
-    update_training_run(conn, spec.training_run_id, status="FINALIZING", environment=environment)
-    append_event(conn, job_id, "LOG", {"message": "Finalizing adapter artifacts"})
+    jobs.update_job_status(job_id, "FINALIZING", worker_id=worker_id, heartbeat=True)
+    training_runs.update_training_run(
+        spec.training_run_id, status="FINALIZING", environment=environment
+    )
+    jobs.append_event(job_id, "LOG", {"message": "Finalizing adapter artifacts"})
 
     try:
         manifest = write_adapterlab_manifest(
@@ -242,8 +242,7 @@ def execute_training_job(
             environment=environment,
         )
 
-        adapter_version = register_adapter_version(
-            conn,
+        adapter_version = adapters.register_adapter_version(
             project_id=spec.project_id,
             training_run_id=spec.training_run_id,
             adapter_name=spec.config.adapter_name,
@@ -274,8 +273,7 @@ def execute_training_job(
             data_dir=settings.data_dir,
         )
 
-        append_event(
-            conn,
+        jobs.append_event(
             job_id,
             "ARTIFACT_CREATED",
             {
@@ -288,14 +286,14 @@ def execute_training_job(
         )
 
         for key, value in result.metrics.items():
-            append_metric(conn, job_id, key, float(value), step=None)
+            jobs.append_metric(job_id, key, float(value), step=None)
 
-        update_training_run(conn, spec.training_run_id, status="SUCCEEDED", finished=True)
-        update_job_status(conn, job_id, "SUCCEEDED", worker_id=worker_id)
-        append_event(conn, job_id, "LOG", {"message": "Training succeeded"})
+        training_runs.update_training_run(spec.training_run_id, status="SUCCEEDED", finished=True)
+        jobs.update_job_status(job_id, "SUCCEEDED", worker_id=worker_id)
+        jobs.append_event(job_id, "LOG", {"message": "Training succeeded"})
     finally:
         shutil.rmtree(staging_root, ignore_errors=True)
         try:
-            release_gpu_lease(settings.data_dir, "TRAINING", spec.training_run_id)
+            gpu_lock.release(settings.data_dir, "TRAINING", spec.training_run_id)
         except GpuLeaseError:
             logger.warning("Failed to release GPU lease after training", exc_info=True)

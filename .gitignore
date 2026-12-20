@@ -45,6 +45,7 @@ Thumbs.db
 tmp/
 temp/
 .cache/
+.tmp-chrome-ug/
 
 # Test / tooling
 .turbo/

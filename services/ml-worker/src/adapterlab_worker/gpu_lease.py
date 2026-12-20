@@ -56,7 +56,8 @@ def acquire_gpu_lease(
         if existing.owner_type == owner_type and existing.owner_id == owner_id:
             return existing
         raise GpuLeaseError(
-            f"GPU lease held by {existing.owner_type} {existing.owner_id} until {existing.expires_at}"
+            f"GPU lease held by {existing.owner_type} {existing.owner_id} "
+            f"until {existing.expires_at}"
         )
 
     now = datetime.now(UTC)
@@ -87,7 +88,8 @@ def acquire_gpu_lease(
     ):
         tmp.unlink(missing_ok=True)
         raise GpuLeaseError(
-            f"GPU lease held by {raced.owner_type} {raced.owner_id} until {raced.expires_at}"
+            f"GPU lease held by {raced.owner_type} {raced.owner_id} "
+            f"until {raced.expires_at}"
         )
     tmp.replace(path)
     return lease

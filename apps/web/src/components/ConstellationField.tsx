@@ -31,6 +31,12 @@ type NebulaBlob = {
 };
 
 const PALETTE = ['#e6a23c', '#2f9e7b', '#f2efe8', '#c48a2e', '#5ec4a0', '#a8a59c', '#d4b06a'];
+const PARALLAX_BASE = 1.2;
+const PARALLAX_DEPTH = 2.4;
+
+function parallaxAmplitude(z: number): number {
+  return PARALLAX_BASE + z * PARALLAX_DEPTH;
+}
 
 function hash(n: number): number {
   const x = Math.sin(n * 127.1) * 43758.5453;
@@ -71,8 +77,7 @@ function screenPos(
   const cx = width * 0.52;
   const cy = height * 0.5;
   const scale = Math.min(width, height) * (0.78 + z * 0.28);
-  // Keep drift small so packing stays collision-free
-  const parallax = 1.2 + z * 2.4;
+  const parallax = parallaxAmplitude(z);
   const x = cx + (nx - 0.5) * scale * 1.05 + Math.sin(t * (0.2 + z * 0.25) + phase) * parallax;
   const y =
     cy + (ny - 0.5) * scale * 0.9 + Math.cos(t * (0.18 + z * 0.22) + phase * 1.3) * parallax * 0.75;
@@ -94,13 +99,12 @@ function buildScene(width: number, height: number) {
     const z = hash(i * 6.1);
     const radius = (1.35 + hash(i * 5.2) * 1.55) * (0.55 + z * 0.85);
     const approx = screenPos(nx, ny, z, width, height, 0, 0);
-    // Budget for max parallax so nodes never collide while drifting
-    const driftBudget = 1.2 + z * 2.4;
+    const driftBudget = parallaxAmplitude(z);
 
     let overlaps = false;
     for (const existing of nodes) {
       const other = screenPos(existing.baseX, existing.baseY, existing.z, width, height, 0, 0);
-      const otherDrift = 1.2 + existing.z * 2.4;
+      const otherDrift = parallaxAmplitude(existing.z);
       const needed =
         minSepScreen + radius + existing.radius + driftBudget + otherDrift;
       if (Math.hypot(approx.x - other.x, approx.y - other.y) < needed) {

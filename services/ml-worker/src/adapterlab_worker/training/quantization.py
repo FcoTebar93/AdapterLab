@@ -15,8 +15,9 @@ class BitsAndBytesProbe:
 
 def probe_bitsandbytes(*, prefer_bf16: bool = False) -> BitsAndBytesProbe:
     try:
-        import bitsandbytes  # noqa: F401
         from importlib.metadata import version
+
+        import bitsandbytes  # noqa: F401
 
         return BitsAndBytesProbe(
             available=True,
@@ -58,6 +59,10 @@ def build_bnb_4bit_config(
     )
 
 
+def estimate_activation_headroom_mb(max_seq_length: int, batch_size: int) -> float:
+    return (max_seq_length / 512.0) * batch_size * 512.0
+
+
 def estimate_qlora_vram_mb(
     *,
     parameter_count: int | None,
@@ -71,8 +76,7 @@ def estimate_qlora_vram_mb(
     """
     params = float(parameter_count or 1_000_000_000)
     weights_mb = (params * 0.5) / (1024 * 1024)
-    # Activation/optimizer headroom scales with context and micro-batch.
-    activation_mb = (max_seq_length / 512.0) * batch_size * 512.0
+    activation_mb = estimate_activation_headroom_mb(max_seq_length, batch_size)
     overhead_mb = 768.0 + (grad_accum * 64.0)
     total = weights_mb + activation_mb + overhead_mb
     return {
@@ -87,5 +91,4 @@ def host_supports_qlora_os() -> tuple[bool, str | None]:
     system = platform.system().lower()
     if system == "darwin":
         return False, "QLoRA (bitsandbytes) is not supported on macOS in AdapterLab v1."
-    # Windows + Linux: allow attempt when CUDA + bnb are present; Windows may still fail at import.
     return True, None

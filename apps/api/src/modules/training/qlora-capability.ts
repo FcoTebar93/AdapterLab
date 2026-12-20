@@ -1,6 +1,23 @@
 import type { HardwareCapabilities, QuantizationMode } from '@adapterlab/contracts';
 import { lookupSupportedModel } from '../models/registry.js';
 
+const AMPERE_COMPUTE_CAPABILITY_MAJOR = 8;
+
+function isQloraUnsupportedOs(platform: string): boolean {
+  return platform === 'darwin';
+}
+
+function recommendQloraComputeDtype(
+  computeCapability: string | null,
+): 'bfloat16' | 'float16' {
+  if (!computeCapability) return 'float16';
+  const major = Number(String(computeCapability).split('.')[0]);
+  if (!Number.isNaN(major) && major >= AMPERE_COMPUTE_CAPABILITY_MAJOR) {
+    return 'bfloat16';
+  }
+  return 'float16';
+}
+
 export type QloraCapabilityVerdict = {
   available: boolean;
   code: 'OK' | 'MODEL_UNSUPPORTED' | 'CUDA_REQUIRED' | 'OS_UNSUPPORTED' | 'NO_HARDWARE_PROBE';
@@ -53,8 +70,7 @@ export function evaluateQloraCapability(input: {
   }
 
   const platform = input.hardware.os.platform.toLowerCase();
-  // bitsandbytes GPU path: Linux is the primary supported host; Windows/macOS are not offered as supported.
-  if (platform === 'darwin') {
+  if (isQloraUnsupportedOs(platform)) {
     return {
       available: false,
       code: 'OS_UNSUPPORTED',
@@ -77,15 +93,7 @@ export function evaluateQloraCapability(input: {
   }
 
   const device = input.hardware.cuda.devices[0];
-  const computeCapability = device?.computeCapability ?? null;
-  // Prefer bf16 when the probe reports a modern GPU (Ampere+ ≈ 8.0); otherwise float16.
-  let recommended: 'bfloat16' | 'float16' = 'float16';
-  if (computeCapability) {
-    const major = Number(String(computeCapability).split('.')[0]);
-    if (!Number.isNaN(major) && major >= 8) {
-      recommended = 'bfloat16';
-    }
-  }
+  const recommended = recommendQloraComputeDtype(device?.computeCapability ?? null);
 
   return {
     available: true,

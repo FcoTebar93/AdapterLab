@@ -109,7 +109,7 @@ export const jobRoutes: FastifyPluginAsync = async (app) => {
       try {
         reply.raw.end();
       } catch {
-        // ignore
+        return;
       }
     };
 

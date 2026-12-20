@@ -6,14 +6,9 @@ import {
 } from '@adapterlab/contracts';
 import type { FastifyPluginAsync } from 'fastify';
 import { RequestValidationError, parseWithSchema } from '../../lib/validate.js';
-import { HuggingFaceClient } from './huggingface.js';
-import { ModelServiceError, listResolvedModels, resolveModel, searchModels } from './service.js';
+import { ModelServiceError } from '../../application/models/model-use-cases.js';
 
 export const modelRoutes: FastifyPluginAsync = async (app) => {
-  const client = new HuggingFaceClient({
-    token: app.config.hfToken,
-  });
-
   app.get(
     '/models/search',
     {
@@ -26,7 +21,7 @@ export const modelRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { q } = request.query as { q?: string };
       try {
-        return await searchModels(q ?? '', client);
+        return await app.container.models.searchModels(q ?? '');
       } catch (error) {
         return mapModelError(app, error);
       }
@@ -45,7 +40,7 @@ export const modelRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       try {
         const body = parseWithSchema(ResolveModelRequestSchema, request.body);
-        return await resolveModel(app.drizzle, body, client);
+        return await app.container.models.resolveModel(body);
       } catch (error) {
         return mapModelError(app, error);
       }
@@ -61,7 +56,7 @@ export const modelRoutes: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    async () => ({ items: await listResolvedModels(app.drizzle) }),
+    async () => ({ items: await app.container.models.listResolvedModels() }),
   );
 };
 

@@ -68,7 +68,6 @@ def write_adapterlab_manifest(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    # Rebuild after writing the manifest itself.
     files = build_file_manifest(adapter_dir)
     manifest["files"] = files
     manifest["totalBytes"] = sum(int(item["sizeBytes"]) for item in files)

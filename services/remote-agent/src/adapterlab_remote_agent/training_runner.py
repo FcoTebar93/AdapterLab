@@ -11,7 +11,7 @@ from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.training.artifacts import write_adapterlab_manifest
 from adapterlab_worker.training.engine import TransformersPeftSftEngine
 
-from adapterlab_remote_agent.client import AgentApiClient
+from adapterlab_remote_agent.ports import AgentApi, TrainingEngine
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +30,15 @@ def _sha256(path: Path) -> tuple[str, int]:
 
 
 def run_training_job(
-    client: AgentApiClient,
+    client: AgentApi,
     *,
     job: dict[str, Any],
     data_dir: Path,
+    engine: TrainingEngine | None = None,
 ) -> None:
     spec = TrainingJobSpec.model_validate(job["payload"])
     job_id = str(job["id"])
-    engine = TransformersPeftSftEngine()
+    engine = engine or TransformersPeftSftEngine()
     hardware = probe_hardware()
 
     client.update_training_run(
@@ -47,7 +48,6 @@ def run_training_job(
     client.update_status(job_id, "PREPARING")
     client.append_event(job_id, "LOG", {"message": "Remote agent preparing training"})
 
-    # Download dataset artifacts into the agent data dir mirroring storage keys.
     train_key = str(spec.dataset["trainStorageKey"])
     grant = client.create_grant(job_id=job_id, storage_key=train_key, direction="DOWNLOAD")
     train_path = data_dir / train_key
@@ -66,7 +66,6 @@ def run_training_job(
     staging_root.mkdir(parents=True, exist_ok=True)
 
     def cancel_check() -> bool:
-        # Cooperative cancel would require a poll endpoint; v1 relies on lease expiry / stop agent.
         return False
 
     def on_progress(payload: dict[str, Any]) -> None:
@@ -100,7 +99,12 @@ def run_training_job(
                 "finished": True,
             },
         )
-        client.update_status(job_id, "FAILED", error_code="TRAINING_EXCEPTION", error_message=message)
+        client.update_status(
+            job_id,
+            "FAILED",
+            error_code="TRAINING_EXCEPTION",
+            error_message=message,
+        )
         shutil.rmtree(staging_root, ignore_errors=True)
         return
 
@@ -123,7 +127,6 @@ def run_training_job(
         environment={"hardware": hardware},
     )
 
-    # Upload adapter files under a staging root key, then ask API to register.
     staging_key = f"projects/{spec.project_id}/remote-staging/{spec.training_run_id}/adapter"
     artifact_files: list[dict[str, Any]] = []
     total_bytes = 0

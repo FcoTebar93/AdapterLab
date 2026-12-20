@@ -10,12 +10,7 @@ import {
   ProjectConflictError,
   ProjectNotFoundError,
   ProjectValidationError,
-  createProject,
-  deleteProject,
-  getProject,
-  listProjects,
-  updateProject,
-} from './service.js';
+} from '../../application/projects/project-use-cases.js';
 
 export const projectRoutes: FastifyPluginAsync = async (app) => {
   app.get(
@@ -27,7 +22,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         },
       },
     },
-    async () => ({ items: await listProjects(app.drizzle) }),
+    async () => ({ items: await app.container.projects.listProjects() }),
   );
 
   app.post(
@@ -42,7 +37,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     async (request, reply) => {
       try {
         const body = parseWithSchema(CreateProjectRequestSchema, request.body);
-        const project = await createProject(app.drizzle, body);
+        const project = await app.container.projects.createProject(body);
         return reply.code(201).send(project);
       } catch (error) {
         return mapProjectError(app, error);
@@ -62,7 +57,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { id } = request.params as { id: string };
       try {
-        return await getProject(app.drizzle, id);
+        return await app.container.projects.getProject(id);
       } catch (error) {
         return mapProjectError(app, error);
       }
@@ -82,7 +77,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       const { id } = request.params as { id: string };
       try {
         const body = parseWithSchema(UpdateProjectRequestSchema, request.body);
-        return await updateProject(app.drizzle, id, body);
+        return await app.container.projects.updateProject(id, body);
       } catch (error) {
         return mapProjectError(app, error);
       }
@@ -92,7 +87,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   app.delete('/projects/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
     try {
-      await deleteProject(app.drizzle, id);
+      await app.container.projects.deleteProject(id);
       return reply.code(204).send();
     } catch (error) {
       return mapProjectError(app, error);

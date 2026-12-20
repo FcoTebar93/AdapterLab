@@ -90,7 +90,7 @@ export const evaluationRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { id } = request.params as { id: string };
       try {
-        return await getEvaluationReport(app.drizzle, app.config.dataDir, id);
+        return await getEvaluationReport(app.drizzle, app.container.storage, id);
       } catch (error) {
         return mapEvaluationError(app, error);
       }

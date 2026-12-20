@@ -10,12 +10,8 @@ import {
 } from '@adapterlab/contracts';
 import multipart from '@fastify/multipart';
 import type { FastifyPluginAsync } from 'fastify';
-import { createWriteStream } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { RequestValidationError, parseWithSchema } from '../../lib/validate.js';
-import { LocalFilesystemArtifactStorage } from '../../storage/artifact-storage.js';
+import { cleanupStagingPaths, stageDatasetUpload } from '../../adapters/http/dataset-upload.js';
 import {
   DatasetConflictError,
   DatasetNotFoundError,
@@ -160,62 +156,35 @@ export const datasetRoutes: FastifyPluginAsync = async (app) => {
     },
     async (request, reply) => {
       const { id } = request.params as { id: string };
-      const storage = new LocalFilesystemArtifactStorage(app.config.dataDir);
-      const stagingPaths: string[] = [];
+      const storage = app.container.storage;
+      let stagingPaths: string[] = [];
 
       try {
-        const parts = request.parts();
-        let trainPath: string | null = null;
-        let trainFilename = 'train.jsonl';
-        let validationPath: string | null = null;
-        let validationFilename: string | null = null;
-        const fields: Record<string, string> = {};
-
-        for await (const part of parts) {
-          if (part.type === 'file') {
-            const dest = await storage.createStagingPath('uploads');
-            stagingPaths.push(dest);
-            await mkdir(dirname(dest), { recursive: true });
-            await pipeline(part.file, createWriteStream(dest));
-            if (part.file.truncated) {
-              throw new DatasetValidationError(
-                `Upload exceeds maximum size of ${app.config.maxUploadBytes} bytes`,
-              );
-            }
-            if (part.fieldname === 'file' || part.fieldname === 'train') {
-              trainPath = dest;
-              trainFilename = part.filename || trainFilename;
-            } else if (part.fieldname === 'validationFile' || part.fieldname === 'validation') {
-              validationPath = dest;
-              validationFilename = part.filename || 'validation.jsonl';
-            } else {
-              throw new DatasetValidationError(`Unexpected file field: ${part.fieldname}`);
-            }
-          } else {
-            fields[part.fieldname] = String(part.value);
-          }
-        }
-
-        if (!trainPath) {
-          throw new DatasetValidationError('Multipart field "file" (train JSONL) is required');
-        }
+        const staged = await stageDatasetUpload({
+          parts: request.parts(),
+          storage,
+          maxUploadBytes: app.config.maxUploadBytes,
+        });
+        stagingPaths = staged.stagingPaths;
 
         const options = parseWithSchema(CreateDatasetVersionRequestSchema, {
-          schemaType: fields.schemaType,
-          splitMode: fields.splitMode || undefined,
+          schemaType: staged.fields.schemaType,
+          splitMode: staged.fields.splitMode || undefined,
           validationRatio:
-            fields.validationRatio !== undefined && fields.validationRatio !== ''
-              ? Number(fields.validationRatio)
+            staged.fields.validationRatio !== undefined && staged.fields.validationRatio !== ''
+              ? Number(staged.fields.validationRatio)
               : undefined,
           seed:
-            fields.seed !== undefined && fields.seed !== '' ? Number(fields.seed) : undefined,
+            staged.fields.seed !== undefined && staged.fields.seed !== ''
+              ? Number(staged.fields.seed)
+              : undefined,
         });
 
-        const version = await createDatasetVersion(app.drizzle, app.config.dataDir, id, {
-          trainPath,
-          trainFilename,
-          validationPath,
-          validationFilename,
+        const version = await createDatasetVersion(app.drizzle, app.config.dataDir, storage, id, {
+          trainPath: staged.trainPath,
+          trainFilename: staged.trainFilename,
+          validationPath: staged.validationPath,
+          validationFilename: staged.validationFilename,
           options,
           maxRows: app.config.maxDatasetRows,
         });
@@ -224,7 +193,7 @@ export const datasetRoutes: FastifyPluginAsync = async (app) => {
       } catch (error) {
         return mapDatasetError(app, error);
       } finally {
-        await Promise.all(stagingPaths.map((path) => rm(path, { force: true })));
+        await cleanupStagingPaths(stagingPaths);
       }
     },
   );
@@ -262,7 +231,7 @@ export const datasetRoutes: FastifyPluginAsync = async (app) => {
       const query = request.query as { limit?: string };
       const limit = query.limit ? Number(query.limit) : 20;
       try {
-        return await previewDatasetVersion(app.drizzle, app.config.dataDir, id, limit);
+        return await previewDatasetVersion(app.drizzle, app.container.storage, id, limit);
       } catch (error) {
         return mapDatasetError(app, error);
       }
@@ -281,7 +250,7 @@ export const datasetRoutes: FastifyPluginAsync = async (app) => {
     async (request) => {
       const { id } = request.params as { id: string };
       try {
-        return await tombstoneDatasetVersion(app.drizzle, app.config.dataDir, id);
+        return await tombstoneDatasetVersion(app.drizzle, app.container.storage, id);
       } catch (error) {
         return mapDatasetError(app, error);
       }

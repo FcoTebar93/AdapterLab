@@ -9,11 +9,16 @@ from collections.abc import Sequence
 from pydantic import ValidationError
 
 from adapterlab_worker import __version__
+from adapterlab_worker.application.claim_and_dispatch import ClaimAndDispatchJob
+from adapterlab_worker.application.execute_evaluation import ExecuteEvaluationJob
+from adapterlab_worker.application.execute_training import ExecuteTrainingJob
+from adapterlab_worker.evaluation.engine import EvaluationEngine
 from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.health import run_health_checks
 from adapterlab_worker.heartbeat import post_local_heartbeat
 from adapterlab_worker.queue import run_worker_loop
 from adapterlab_worker.settings import WorkerSettings
+from adapterlab_worker.training.engine import TransformersPeftSftEngine
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -143,7 +148,11 @@ def run_consumer(once: bool = False) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     try:
-        return run_worker_loop(settings, once=once)
+        dispatcher = ClaimAndDispatchJob(
+            training=ExecuteTrainingJob(engine=TransformersPeftSftEngine()),
+            evaluation=ExecuteEvaluationJob(engine=EvaluationEngine()),
+        )
+        return run_worker_loop(settings, once=once, dispatcher=dispatcher)
     except KeyboardInterrupt:
         print("Worker stopped.", file=sys.stderr)
         return 0

@@ -18,7 +18,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--base-model", required=True)
     serve.add_argument("--revision", required=True)
     serve.add_argument("--adapter-path", required=True)
-    serve.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
+    serve.add_argument(
+        "--dtype",
+        default="auto",
+        choices=["auto", "float16", "bfloat16", "float32"],
+    )
     serve.add_argument("--cors-origin", default="http://127.0.0.1:5173")
     return parser
 
@@ -44,7 +48,8 @@ def main(argv: list[str] | None = None) -> int:
 
         import uvicorn
 
-        from adapterlab_runtime.server import STATE, create_app, load_model
+        from adapterlab_runtime.model_loader import STATE, load_model
+        from adapterlab_runtime.server import create_app
 
         app = create_app(cors_origin=args.cors_origin)
 

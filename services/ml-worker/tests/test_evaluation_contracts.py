@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from adapterlab_worker.contracts import EvaluationJobSpec
+from pydantic import ValidationError
 
 FIXTURE = (
     Path(__file__).resolve().parents[3]
@@ -27,12 +28,12 @@ def test_evaluation_job_spec_fixture_parity() -> None:
 def test_evaluation_job_spec_rejects_trust_remote_code() -> None:
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
     payload["baseModel"]["trustRemoteCode"] = True
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         EvaluationJobSpec.model_validate(payload)
 
 
 def test_evaluation_job_spec_requires_report_key() -> None:
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
     payload["output"] = {}
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         EvaluationJobSpec.model_validate(payload)

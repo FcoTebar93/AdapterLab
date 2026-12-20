@@ -20,7 +20,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       const payload = (await response.json()) as { message?: string; error?: string };
       detail = payload.message || payload.error || detail;
     } catch {
-      // ignore non-JSON error bodies
+      detail = `HTTP ${response.status}`;
     }
     throw new Error(detail);
   }

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
-
 from adapterlab_runtime import __version__
 from adapterlab_runtime.server import STATE, create_app
+from fastapi.testclient import TestClient
 
 
 def test_version_nonzero() -> None:

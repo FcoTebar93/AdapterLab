@@ -1,3 +1,5 @@
+import type { HuggingFaceCatalog } from '../../domain/ports/huggingface-catalog.js';
+
 export type HfModelSearchItem = {
   id: string;
   pipeline_tag?: string | null;
@@ -33,7 +35,7 @@ export function normalizeGated(value: boolean | string | null | undefined): bool
   return isGated(value);
 }
 
-export class HuggingFaceClient {
+export class HuggingFaceClient implements HuggingFaceCatalog {
   constructor(
     private readonly options: {
       token?: string | null;

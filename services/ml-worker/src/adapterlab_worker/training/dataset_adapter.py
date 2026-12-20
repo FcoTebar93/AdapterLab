@@ -24,6 +24,15 @@ def load_jsonl_rows(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def render_plain_text_messages(messages: list[Any]) -> str:
+    parts: list[str] = []
+    for message in messages:
+        role = str(message.get("role", "user"))
+        content = str(message.get("content", ""))
+        parts.append(f"{role}: {content}")
+    return "\n".join(parts)
+
+
 def row_to_text(row: dict[str, Any], schema_type: str, tokenizer: Any) -> str:
     if schema_type == "CONVERSATIONAL":
         messages = row.get("messages")
@@ -37,14 +46,8 @@ def row_to_text(row: dict[str, Any], schema_type: str, tokenizer: Any) -> str:
                     add_generation_prompt=False,
                 )
             except Exception:  # noqa: BLE001
-                # Fall back to a deterministic plain-text rendering.
-                pass
-        parts: list[str] = []
-        for message in messages:
-            role = str(message.get("role", "user"))
-            content = str(message.get("content", ""))
-            parts.append(f"{role}: {content}")
-        return "\n".join(parts)
+                return render_plain_text_messages(messages)
+        return render_plain_text_messages(messages)
 
     if schema_type == "PROMPT_COMPLETION":
         prompt = str(row.get("prompt", ""))

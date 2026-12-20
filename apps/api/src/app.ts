@@ -14,6 +14,7 @@ import { systemRoutes } from './modules/system/routes.js';
 import { trainingRoutes } from './modules/training/routes.js';
 import agentsPlugin from './plugins/agents.js';
 import configPlugin from './plugins/config.js';
+import containerPlugin from './plugins/container.js';
 import dbPlugin from './plugins/db.js';
 import deploymentsPlugin from './plugins/deployments.js';
 import outboxPlugin from './plugins/outbox.js';
@@ -39,6 +40,7 @@ export async function buildApp(options: BuildAppOptions = {}) {
   await app.register(sensible);
   await app.register(dbPlugin);
   await app.register(redisPlugin);
+  await app.register(containerPlugin);
   if (options.enableOutbox !== false) {
     await app.register(outboxPlugin);
   }

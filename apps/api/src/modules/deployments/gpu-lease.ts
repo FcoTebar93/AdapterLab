@@ -63,7 +63,6 @@ export async function acquireGpuLease(
   };
   const tmp = `${path}.${process.pid}.${now}.tmp`;
   await writeFile(tmp, JSON.stringify(lease, null, 2), 'utf8');
-  // Re-check after write to reduce race window.
   const raced = await readLease(dataDir);
   if (raced && !isExpired(raced, Date.now()) && !(raced.ownerType === ownerType && raced.ownerId === ownerId)) {
     await rm(tmp, { force: true });

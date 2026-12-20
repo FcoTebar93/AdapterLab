@@ -107,7 +107,7 @@ export async function uploadDatasetVersion(
       const payload = (await response.json()) as { message?: string; error?: string };
       detail = payload.message || payload.error || detail;
     } catch {
-      // ignore
+      detail = `HTTP ${response.status}`;
     }
     throw new Error(detail);
   }

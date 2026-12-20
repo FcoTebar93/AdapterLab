@@ -219,7 +219,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     try {
       const { stream, storageKey, sizeBytes } = await downloadViaGrant(
         app.drizzle,
-        app.config.dataDir,
+        app.container.storage,
         token,
       );
       reply.header('Content-Type', 'application/octet-stream');
@@ -236,7 +236,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     try {
       const result = await uploadViaGrant(
         app.drizzle,
-        app.config.dataDir,
+        app.container.storage,
         token,
         request.raw,
       );
@@ -260,7 +260,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         const result = await registerAdapterFromAgent(
           app.drizzle,
           agent,
-          app.config.dataDir,
+          app.container.storage,
           body,
         );
         return reply.code(201).send(result);

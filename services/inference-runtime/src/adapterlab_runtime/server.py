@@ -8,7 +8,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from adapterlab_runtime.model_loader import STATE, load_model
+
 logger = logging.getLogger(__name__)
+__all__ = ["STATE", "create_app", "load_model"]
 
 
 class ChatMessage(BaseModel):
@@ -23,71 +26,6 @@ class ChatCompletionRequest(BaseModel):
     temperature: float = Field(default=0.7, ge=0, le=2)
     top_p: float = Field(default=0.9, ge=0, le=1)
     stream: bool = False
-
-
-class RuntimeState:
-    def __init__(self) -> None:
-        self.model: Any | None = None
-        self.tokenizer: Any | None = None
-        self.model_label: str = "adapterlab"
-        self.loaded = False
-        self.load_error: str | None = None
-
-
-STATE = RuntimeState()
-
-
-def load_model(
-    *,
-    base_model: str,
-    revision: str,
-    adapter_path: str,
-    dtype: str = "auto",
-) -> None:
-    import torch
-    from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-
-    if dtype == "float16":
-        torch_dtype = torch.float16
-    elif dtype == "bfloat16":
-        torch_dtype = torch.bfloat16
-    elif dtype == "float32":
-        torch_dtype = torch.float32
-    else:
-        torch_dtype = torch.float32
-        if torch.cuda.is_available():
-            torch_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-
-    logger.info("Loading tokenizer %s@%s", base_model, revision)
-    tokenizer = AutoTokenizer.from_pretrained(
-        base_model,
-        revision=revision,
-        trust_remote_code=False,
-    )
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
-    logger.info("Loading base model %s@%s dtype=%s", base_model, revision, torch_dtype)
-    model = AutoModelForCausalLM.from_pretrained(
-        base_model,
-        revision=revision,
-        trust_remote_code=False,
-        torch_dtype=torch_dtype,
-    )
-    if torch.cuda.is_available():
-        model = model.to("cuda")
-
-    logger.info("Loading PEFT adapter from %s", adapter_path)
-    model = PeftModel.from_pretrained(model, adapter_path)
-    model.eval()
-
-    STATE.tokenizer = tokenizer
-    STATE.model = model
-    STATE.model_label = f"{base_model}+adapter"
-    STATE.loaded = True
-    STATE.load_error = None
-    logger.info("Model ready")
 
 
 def create_app(*, cors_origin: str = "http://127.0.0.1:5173") -> FastAPI:
@@ -134,9 +72,11 @@ def create_app(*, cors_origin: str = "http://127.0.0.1:5173") -> FastAPI:
                     add_generation_prompt=True,
                 )
             except Exception:  # noqa: BLE001
-                prompt = "\n".join(f"{m['role']}: {m['content']}" for m in messages) + "\nassistant:"
+                rendered = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+                prompt = f"{rendered}\nassistant:"
         else:
-            prompt = "\n".join(f"{m['role']}: {m['content']}" for m in messages) + "\nassistant:"
+            rendered = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+            prompt = f"{rendered}\nassistant:"
 
         device = next(model.parameters()).device
         inputs = tokenizer(prompt, return_tensors="pt")

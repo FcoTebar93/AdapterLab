@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from adapterlab_worker.contracts import EvaluationJobSpec
 from adapterlab_worker.evaluation.prompts import extract_prompt_and_reference
@@ -14,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 CancelCheck = Callable[[], bool]
 ProgressCallback = Callable[[dict[str, Any]], None]
+
+
+def shift_causal_lm_targets(logits: Any, input_ids: Any, prompt_len: int) -> tuple[Any, Any]:
+    shift_logits = logits[:, prompt_len - 1 : -1, :].contiguous()
+    shift_labels = input_ids[:, prompt_len:].contiguous()
+    return shift_logits, shift_labels
 
 
 @dataclass(frozen=True)
@@ -26,7 +33,9 @@ class EvaluationResult:
 class EvaluationEngine:
     """Base vs base+adapter generation on identical prompts and settings."""
 
-    def validate(self, spec: EvaluationJobSpec, *, data_dir: Path) -> tuple[bool, str | None, str | None]:
+    def validate(
+        self, spec: EvaluationJobSpec, *, data_dir: Path
+    ) -> tuple[bool, str | None, str | None]:
         if bool(spec.base_model.get("trustRemoteCode", False)):
             return False, "trustRemoteCode must be false", "INVALID_SPEC"
 
@@ -184,7 +193,8 @@ class EvaluationEngine:
             "eos_token_id": tokenizer.eos_token_id,
         }
         if spec.config.do_sample:
-            kwargs["temperature"] = float(spec.config.temperature) if spec.config.temperature > 0 else 1e-5
+            temperature = float(spec.config.temperature)
+            kwargs["temperature"] = temperature if temperature > 0 else 1e-5
             kwargs["top_p"] = float(spec.config.top_p)
         return kwargs
 
@@ -242,9 +252,7 @@ class EvaluationEngine:
         with torch.inference_mode():
             outputs = model(input_ids=input_ids)
             logits = outputs.logits
-            # Predict token t from positions t-1; score only reference tokens.
-            shift_logits = logits[:, prompt_len - 1 : -1, :].contiguous()
-            shift_labels = input_ids[:, prompt_len:].contiguous()
+            shift_logits, shift_labels = shift_causal_lm_targets(logits, input_ids, prompt_len)
             if shift_logits.shape[1] == 0 or shift_labels.shape[1] == 0:
                 return None
             loss = F.cross_entropy(
