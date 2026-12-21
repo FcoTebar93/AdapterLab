@@ -1,5 +1,6 @@
 import type { DiskStatus } from '@adapterlab/contracts';
 import { mkdir, statfs } from 'node:fs/promises';
+import type { DiskProbe } from '../../domain/ports/disk-probe.js';
 
 export async function getDiskStatus(dataDir: string, minFreeMb: number): Promise<DiskStatus> {
   await mkdir(dataDir, { recursive: true });
@@ -32,5 +33,16 @@ export async function getDiskStatus(dataDir: string, minFreeMb: number): Promise
         error instanceof Error ? error.message : String(error)
       }`,
     };
+  }
+}
+
+export class LocalDiskProbe implements DiskProbe {
+  constructor(
+    private readonly dataDir: string,
+    private readonly minFreeMb: number,
+  ) {}
+
+  getStatus(): Promise<DiskStatus> {
+    return getDiskStatus(this.dataDir, this.minFreeMb);
   }
 }

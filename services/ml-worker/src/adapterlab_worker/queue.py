@@ -10,9 +10,10 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import ResponseError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from adapterlab_worker.adapters.postgres_stores import PostgresWorkerStores
 from adapterlab_worker.application.claim_and_dispatch import ClaimAndDispatchJob
 from adapterlab_worker.contracts import JobStreamMessage
-from adapterlab_worker.db import connect
+from adapterlab_worker.persistence.jobs import connect
 from adapterlab_worker.settings import WorkerSettings
 
 logger = logging.getLogger(__name__)
@@ -83,8 +84,9 @@ def process_message(
     dispatcher = dispatcher or ClaimAndDispatchJob()
 
     with connect(settings.database_url) as conn:
+        stores = PostgresWorkerStores.from_connection(conn)
         result = dispatcher.execute(
-            conn,
+            stores,
             settings,
             job_id=message.job_id,
             worker_id=worker_id,

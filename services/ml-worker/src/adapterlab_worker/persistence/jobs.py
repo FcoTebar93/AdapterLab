@@ -7,9 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from adapterlab_worker.domain.records import JobRecord
-
-TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
+from adapterlab_worker.domain.records import TERMINAL_STATUSES, JobRecord
 
 
 def connect(database_url: str) -> psycopg.Connection:

@@ -8,36 +8,26 @@ import type {
   DatasetVersion,
   UpdateDatasetRequest,
 } from '@adapterlab/contracts';
-import { and, asc, desc, eq, isNull, max } from 'drizzle-orm';
-import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import type { AppDatabase } from '../../db/client.js';
-import {
-  artifacts,
-  datasetVersions,
-  datasets,
-  projects,
-  type DatasetRow,
-  type DatasetVersionManifest,
-  type DatasetVersionRow,
-} from '../../db/schema/index.js';
-import { sha256File } from '../../adapters/storage/local-filesystem-artifact-storage.js';
+import { createInterface } from 'node:readline';
+import { join } from 'node:path';
 import type { ArtifactStorage } from '../../domain/ports/artifact-storage.js';
+import type { Clock } from '../../domain/ports/clock.js';
+import type { DatasetRepository } from '../../domain/ports/dataset-repository.js';
+import type { JsonlProcessor } from '../../domain/ports/jsonl-processor.js';
+import type { ProjectRepository } from '../../domain/ports/project-repository.js';
+import type { UnitOfWork } from '../../domain/ports/unit-of-work.js';
+import type { DatasetRecord, DatasetVersionRecord } from '../../domain/datasets/dataset-record.js';
 import {
   contentFingerprintFor,
   splitRowsDeterministically,
-  validateJsonlFile,
-  writeCanonicalJsonl,
   type ParsedDatasetRow,
-} from '../../modules/datasets/validate-jsonl.js';
+} from '../../domain/datasets/jsonl.js';
+import { isUniqueViolation } from '../../domain/shared/db-errors.js';
+import { requireProject } from '../../domain/shared/project-guard.js';
+import { toIso } from '../../domain/shared/time.js';
 
-function toIso(value: Date): string {
-  return value.toISOString();
-}
-
-export function mapDataset(row: DatasetRow): Dataset {
+export function mapDataset(row: DatasetRecord): Dataset {
   return {
     id: row.id,
     projectId: row.projectId,
@@ -49,7 +39,7 @@ export function mapDataset(row: DatasetRow): Dataset {
   };
 }
 
-export function mapDatasetVersion(row: DatasetVersionRow): DatasetVersion {
+export function mapDatasetVersion(row: DatasetVersionRecord): DatasetVersion {
   return {
     id: row.id,
     datasetId: row.datasetId,
@@ -108,151 +98,6 @@ function normalizeName(name: string): string {
   return trimmed;
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: string }).code === '23505'
-  );
-}
-
-async function requireProject(db: AppDatabase, projectId: string): Promise<void> {
-  const [row] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).limit(1);
-  if (!row) {
-    throw new DatasetValidationError(`Project not found: ${projectId}`);
-  }
-}
-
-async function requireActiveDataset(db: AppDatabase, datasetId: string): Promise<DatasetRow> {
-  const [row] = await db
-    .select()
-    .from(datasets)
-    .where(and(eq(datasets.id, datasetId), isNull(datasets.deletedAt)))
-    .limit(1);
-  if (!row) {
-    throw new DatasetNotFoundError(datasetId);
-  }
-  return row;
-}
-
-export async function listDatasets(db: AppDatabase, projectId: string): Promise<Dataset[]> {
-  await requireProject(db, projectId);
-  const rows = await db
-    .select()
-    .from(datasets)
-    .where(and(eq(datasets.projectId, projectId), isNull(datasets.deletedAt)))
-    .orderBy(asc(datasets.name));
-  return rows.map(mapDataset);
-}
-
-export async function getDataset(db: AppDatabase, id: string): Promise<Dataset> {
-  const row = await requireActiveDataset(db, id);
-  return mapDataset(row);
-}
-
-export async function createDataset(
-  db: AppDatabase,
-  projectId: string,
-  input: CreateDatasetRequest,
-): Promise<Dataset> {
-  await requireProject(db, projectId);
-  const name = normalizeName(input.name);
-  const description =
-    input.description === undefined ? null : input.description?.trim() || null;
-
-  try {
-    const [row] = await db
-      .insert(datasets)
-      .values({
-        projectId,
-        name,
-        description,
-      })
-      .returning();
-    if (!row) {
-      throw new Error('Failed to create dataset');
-    }
-    return mapDataset(row);
-  } catch (error) {
-    if (isUniqueViolation(error)) {
-      throw new DatasetConflictError(`A dataset named "${name}" already exists in this project`);
-    }
-    throw error;
-  }
-}
-
-export async function updateDataset(
-  db: AppDatabase,
-  id: string,
-  input: UpdateDatasetRequest,
-): Promise<Dataset> {
-  if (input.name === undefined && input.description === undefined) {
-    throw new DatasetValidationError('Provide at least one field to update');
-  }
-
-  await requireActiveDataset(db, id);
-
-  const patch: Partial<typeof datasets.$inferInsert> = {
-    updatedAt: new Date(),
-  };
-  if (input.name !== undefined) {
-    patch.name = normalizeName(input.name);
-  }
-  if (input.description !== undefined) {
-    patch.description = input.description?.trim() || null;
-  }
-
-  try {
-    const [row] = await db
-      .update(datasets)
-      .set(patch)
-      .where(and(eq(datasets.id, id), isNull(datasets.deletedAt)))
-      .returning();
-    if (!row) {
-      throw new DatasetNotFoundError(id);
-    }
-    return mapDataset(row);
-  } catch (error) {
-    if (error instanceof DatasetNotFoundError) {
-      throw error;
-    }
-    if (isUniqueViolation(error)) {
-      throw new DatasetConflictError(`A dataset named "${patch.name}" already exists in this project`);
-    }
-    throw error;
-  }
-}
-
-export async function softDeleteDataset(db: AppDatabase, id: string): Promise<void> {
-  const [row] = await db
-    .update(datasets)
-    .set({ deletedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(datasets.id, id), isNull(datasets.deletedAt)))
-    .returning({ id: datasets.id });
-  if (!row) {
-    throw new DatasetNotFoundError(id);
-  }
-}
-
-export async function listDatasetVersions(db: AppDatabase, datasetId: string): Promise<DatasetVersion[]> {
-  await requireActiveDataset(db, datasetId);
-  const rows = await db
-    .select()
-    .from(datasetVersions)
-    .where(eq(datasetVersions.datasetId, datasetId))
-    .orderBy(desc(datasetVersions.versionNumber));
-  return rows.map(mapDatasetVersion);
-}
-
-export async function getDatasetVersion(db: AppDatabase, id: string): Promise<DatasetVersion> {
-  const [row] = await db.select().from(datasetVersions).where(eq(datasetVersions.id, id)).limit(1);
-  if (!row) {
-    throw new DatasetVersionNotFoundError(id);
-  }
-  return mapDatasetVersion(row);
-}
-
 export type CreateVersionUpload = {
   trainPath: string;
   trainFilename: string;
@@ -262,95 +107,183 @@ export type CreateVersionUpload = {
   maxRows: number;
 };
 
-export async function createDatasetVersion(
-  db: AppDatabase,
-  dataDir: string,
-  storage: ArtifactStorage,
-  datasetId: string,
-  upload: CreateVersionUpload,
-): Promise<DatasetVersion> {
-  const dataset = await requireActiveDataset(db, datasetId);
-  const schemaType = upload.options.schemaType;
-  const hasValidationFile = Boolean(upload.validationPath);
-  let splitMode: DatasetSplitMode = upload.options.splitMode ?? (hasValidationFile ? 'EXPLICIT' : 'NONE');
+export class DatasetUseCases {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly datasets: DatasetRepository,
+    private readonly storage: ArtifactStorage,
+    private readonly jsonl: JsonlProcessor,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+  ) {}
 
-  if (hasValidationFile && splitMode === 'DETERMINISTIC') {
-    throw new DatasetValidationError(
-      'Provide either an explicit validation file or a deterministic split, not both',
-    );
-  }
-  if (hasValidationFile) {
-    splitMode = 'EXPLICIT';
-  }
-  if (splitMode === 'DETERMINISTIC' && upload.options.validationRatio == null) {
-    throw new DatasetValidationError('Deterministic split requires validationRatio');
-  }
-  if (splitMode === 'EXPLICIT' && !hasValidationFile) {
-    throw new DatasetValidationError('Explicit split requires a validation JSONL file');
+  private async requireActiveDataset(datasetId: string): Promise<DatasetRecord> {
+    const row = await this.datasets.findActiveById(datasetId);
+    if (!row) {
+      throw new DatasetNotFoundError(datasetId);
+    }
+    return row;
   }
 
-  const sourceChecksum = (await sha256File(upload.trainPath)).checksum;
-  const trainValidation = await validateJsonlFile(upload.trainPath, schemaType, {
-    maxRows: upload.maxRows,
-  });
+  async listDatasets(projectId: string): Promise<Dataset[]> {
+    await requireProject(this.projects, projectId, (message) => new DatasetValidationError(message));
+    const rows = await this.datasets.listActiveByProject(projectId);
+    return rows.map(mapDataset);
+  }
 
-  let validationRows: ParsedDatasetRow[] = [];
-  let validationReport = trainValidation.report;
-  let trainRows = trainValidation.rows;
+  async getDataset(id: string): Promise<Dataset> {
+    const row = await this.requireActiveDataset(id);
+    return mapDataset(row);
+  }
 
-  if (hasValidationFile && upload.validationPath) {
-    const validationResult = await validateJsonlFile(upload.validationPath, schemaType, {
+  async createDataset(projectId: string, input: CreateDatasetRequest): Promise<Dataset> {
+    await requireProject(this.projects, projectId, (message) => new DatasetValidationError(message));
+    const name = normalizeName(input.name);
+    const description = input.description === undefined ? null : input.description?.trim() || null;
+
+    try {
+      const row = await this.datasets.insert({ projectId, name, description });
+      return mapDataset(row);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new DatasetConflictError(`A dataset named "${name}" already exists in this project`);
+      }
+      throw error;
+    }
+  }
+
+  async updateDataset(id: string, input: UpdateDatasetRequest): Promise<Dataset> {
+    if (input.name === undefined && input.description === undefined) {
+      throw new DatasetValidationError('Provide at least one field to update');
+    }
+
+    await this.requireActiveDataset(id);
+
+    const patch: { name?: string; description?: string | null; updatedAt: Date } = {
+      updatedAt: this.clock.now(),
+    };
+    if (input.name !== undefined) {
+      patch.name = normalizeName(input.name);
+    }
+    if (input.description !== undefined) {
+      patch.description = input.description?.trim() || null;
+    }
+
+    try {
+      const row = await this.datasets.updateActive(id, patch);
+      if (!row) {
+        throw new DatasetNotFoundError(id);
+      }
+      return mapDataset(row);
+    } catch (error) {
+      if (error instanceof DatasetNotFoundError) {
+        throw error;
+      }
+      if (isUniqueViolation(error)) {
+        throw new DatasetConflictError(`A dataset named "${patch.name}" already exists in this project`);
+      }
+      throw error;
+    }
+  }
+
+  async softDeleteDataset(id: string): Promise<void> {
+    const deleted = await this.datasets.softDelete(id, this.clock.now());
+    if (!deleted) {
+      throw new DatasetNotFoundError(id);
+    }
+  }
+
+  async listDatasetVersions(datasetId: string): Promise<DatasetVersion[]> {
+    await this.requireActiveDataset(datasetId);
+    const rows = await this.datasets.listVersions(datasetId);
+    return rows.map(mapDatasetVersion);
+  }
+
+  async getDatasetVersion(id: string): Promise<DatasetVersion> {
+    const row = await this.datasets.findVersionById(id);
+    if (!row) {
+      throw new DatasetVersionNotFoundError(id);
+    }
+    return mapDatasetVersion(row);
+  }
+
+  async createDatasetVersion(datasetId: string, upload: CreateVersionUpload): Promise<DatasetVersion> {
+    const dataset = await this.requireActiveDataset(datasetId);
+    const schemaType = upload.options.schemaType;
+    const hasValidationFile = Boolean(upload.validationPath);
+    let splitMode: DatasetSplitMode = upload.options.splitMode ?? (hasValidationFile ? 'EXPLICIT' : 'NONE');
+
+    if (hasValidationFile && splitMode === 'DETERMINISTIC') {
+      throw new DatasetValidationError(
+        'Provide either an explicit validation file or a deterministic split, not both',
+      );
+    }
+    if (hasValidationFile) {
+      splitMode = 'EXPLICIT';
+    }
+    if (splitMode === 'DETERMINISTIC' && upload.options.validationRatio == null) {
+      throw new DatasetValidationError('Deterministic split requires validationRatio');
+    }
+    if (splitMode === 'EXPLICIT' && !hasValidationFile) {
+      throw new DatasetValidationError('Explicit split requires a validation JSONL file');
+    }
+
+    const sourceChecksum = (await this.storage.checksumLocalFile(upload.trainPath)).checksum;
+    const trainValidation = await this.jsonl.validateJsonlFile(upload.trainPath, schemaType, {
       maxRows: upload.maxRows,
     });
-    validationRows = validationResult.rows;
-    validationReport = {
-      acceptedRows: trainValidation.report.acceptedRows + validationResult.report.acceptedRows,
-      rejectedRows: trainValidation.report.rejectedRows + validationResult.report.rejectedRows,
-      duplicateRows: trainValidation.report.duplicateRows + validationResult.report.duplicateRows,
-      errors: [...trainValidation.report.errors, ...validationResult.report.errors].slice(0, 50),
-      warnings: [...trainValidation.report.warnings, ...validationResult.report.warnings].slice(0, 50),
-      truncated:
-        trainValidation.report.truncated ||
-        validationResult.report.truncated ||
-        trainValidation.report.errors.length + validationResult.report.errors.length > 50 ||
-        trainValidation.report.warnings.length + validationResult.report.warnings.length > 50,
+
+    let validationRows: ParsedDatasetRow[] = [];
+    let validationReport = trainValidation.report;
+    let trainRows = trainValidation.rows;
+
+    if (hasValidationFile && upload.validationPath) {
+      const validationResult = await this.jsonl.validateJsonlFile(upload.validationPath, schemaType, {
+        maxRows: upload.maxRows,
+      });
+      validationRows = validationResult.rows;
+      validationReport = {
+        acceptedRows: trainValidation.report.acceptedRows + validationResult.report.acceptedRows,
+        rejectedRows: trainValidation.report.rejectedRows + validationResult.report.rejectedRows,
+        duplicateRows: trainValidation.report.duplicateRows + validationResult.report.duplicateRows,
+        errors: [...trainValidation.report.errors, ...validationResult.report.errors].slice(0, 50),
+        warnings: [...trainValidation.report.warnings, ...validationResult.report.warnings].slice(0, 50),
+        truncated:
+          trainValidation.report.truncated ||
+          validationResult.report.truncated ||
+          trainValidation.report.errors.length + validationResult.report.errors.length > 50 ||
+          trainValidation.report.warnings.length + validationResult.report.warnings.length > 50,
+      };
+    } else if (splitMode === 'DETERMINISTIC') {
+      const ratio = upload.options.validationRatio ?? 0.1;
+      const seed = upload.options.seed ?? 42;
+      const split = splitRowsDeterministically(trainRows, ratio, seed);
+      trainRows = split.train;
+      validationRows = split.validation;
+    }
+
+    const seed = splitMode === 'DETERMINISTIC' ? (upload.options.seed ?? 42) : null;
+    const validationRatio = splitMode === 'DETERMINISTIC' ? (upload.options.validationRatio ?? 0.1) : null;
+
+    const nextVersion = await this.datasets.nextVersionNumber(datasetId);
+    const versionId = randomUUID();
+
+    const emptyManifest = {
+      schemaType,
+      format: 'JSONL' as const,
+      sourceFilename: upload.trainFilename,
+      validationFilename: upload.validationFilename ?? null,
+      splitMode,
+      validationRatio,
+      seed,
+      trainArtifactId: null,
+      validationArtifactId: null,
+      duplicateRowCount: validationReport.duplicateRows,
+      sourceChecksumSha256: sourceChecksum,
     };
-  } else if (splitMode === 'DETERMINISTIC') {
-    const ratio = upload.options.validationRatio ?? 0.1;
-    const seed = upload.options.seed ?? 42;
-    const split = splitRowsDeterministically(trainRows, ratio, seed);
-    trainRows = split.train;
-    validationRows = split.validation;
-  }
 
-  const seed = splitMode === 'DETERMINISTIC' ? (upload.options.seed ?? 42) : null;
-  const validationRatio = splitMode === 'DETERMINISTIC' ? (upload.options.validationRatio ?? 0.1) : null;
-
-  const [versionAgg] = await db
-    .select({ maxVersion: max(datasetVersions.versionNumber) })
-    .from(datasetVersions)
-    .where(eq(datasetVersions.datasetId, datasetId));
-  const nextVersion = Number(versionAgg?.maxVersion ?? 0) + 1;
-  const versionId = randomUUID();
-
-  const emptyManifest: DatasetVersionManifest = {
-    schemaType,
-    format: 'JSONL',
-    sourceFilename: upload.trainFilename,
-    validationFilename: upload.validationFilename ?? null,
-    splitMode,
-    validationRatio,
-    seed,
-    trainArtifactId: null,
-    validationArtifactId: null,
-    duplicateRowCount: validationReport.duplicateRows,
-    sourceChecksumSha256: sourceChecksum,
-  };
-
-  if (validationReport.rejectedRows > 0) {
-    const [invalidRow] = await db
-      .insert(datasetVersions)
-      .values({
+    if (validationReport.rejectedRows > 0) {
+      const invalidRow = await this.datasets.insertVersion({
         id: versionId,
         datasetId,
         versionNumber: nextVersion,
@@ -365,65 +298,54 @@ export async function createDatasetVersion(
         status: 'INVALID',
         validationReportJson: validationReport,
         createdBy: 'LOCAL_USER',
-      })
-      .returning();
+      });
 
-    await db
-      .update(datasets)
-      .set({ updatedAt: new Date() })
-      .where(eq(datasets.id, datasetId));
-
-    if (!invalidRow) {
-      throw new Error('Failed to persist invalid dataset version');
-    }
-    return mapDatasetVersion(invalidRow);
-  }
-
-  if (trainRows.length === 0) {
-    throw new DatasetValidationError('Dataset must contain at least one accepted training row');
-  }
-
-  const fingerprint = contentFingerprintFor(
-    schemaType,
-    splitMode,
-    validationRatio,
-    seed,
-    trainRows,
-    validationRows,
-  );
-
-  const workDir = join(dataDir, 'staging', 'datasets', versionId);
-  await mkdir(workDir, { recursive: true });
-  const trainTemp = join(workDir, 'train.jsonl');
-  const validationTemp = join(workDir, 'validation.jsonl');
-
-  try {
-    const trainWritten = await writeCanonicalJsonl(trainTemp, trainRows);
-    let validationWritten: { checksum: string; sizeBytes: number } | null = null;
-    if (validationRows.length > 0) {
-      validationWritten = await writeCanonicalJsonl(validationTemp, validationRows);
+      await this.datasets.touch(datasetId, this.clock.now());
+      return mapDatasetVersion(invalidRow);
     }
 
-    const trainKey = `projects/${dataset.projectId}/datasets/${datasetId}/versions/${versionId}/train.jsonl`;
-    const storedTrain = await storage.putFile(trainKey, trainTemp);
-
-    let storedValidation: Awaited<ReturnType<ArtifactStorage['putFile']>> | null = null;
-    let validationKey: string | null = null;
-    if (validationWritten) {
-      validationKey = `projects/${dataset.projectId}/datasets/${datasetId}/versions/${versionId}/validation.jsonl`;
-      storedValidation = await storage.putFile(validationKey, validationTemp);
+    if (trainRows.length === 0) {
+      throw new DatasetValidationError('Dataset must contain at least one accepted training row');
     }
 
-    const readyReport = {
-      ...validationReport,
-      acceptedRows: trainRows.length + validationRows.length,
-      rejectedRows: 0,
-    };
+    const fingerprint = contentFingerprintFor(
+      schemaType,
+      splitMode,
+      validationRatio,
+      seed,
+      trainRows,
+      validationRows,
+    );
 
-    const version = await db.transaction(async (tx) => {
-      const [trainArtifact] = await tx
-        .insert(artifacts)
-        .values({
+    const workDir = await this.storage.createWorkDir(join('datasets', versionId));
+    const trainTemp = join(workDir, 'train.jsonl');
+    const validationTemp = join(workDir, 'validation.jsonl');
+
+    try {
+      const trainWritten = await this.jsonl.writeCanonicalJsonl(trainTemp, trainRows);
+      let validationWritten: { checksum: string; sizeBytes: number } | null = null;
+      if (validationRows.length > 0) {
+        validationWritten = await this.jsonl.writeCanonicalJsonl(validationTemp, validationRows);
+      }
+
+      const trainKey = `projects/${dataset.projectId}/datasets/${datasetId}/versions/${versionId}/train.jsonl`;
+      const storedTrain = await this.storage.putFile(trainKey, trainTemp);
+
+      let storedValidation: Awaited<ReturnType<ArtifactStorage['putFile']>> | null = null;
+      let validationKey: string | null = null;
+      if (validationWritten) {
+        validationKey = `projects/${dataset.projectId}/datasets/${datasetId}/versions/${versionId}/validation.jsonl`;
+        storedValidation = await this.storage.putFile(validationKey, validationTemp);
+      }
+
+      const readyReport = {
+        ...validationReport,
+        acceptedRows: trainRows.length + validationRows.length,
+        rejectedRows: 0,
+      };
+
+      const version = await this.unitOfWork.transaction(async (ports) => {
+        const trainArtifact = await ports.artifacts.insert({
           projectId: dataset.projectId,
           ownerType: 'DATASET_VERSION',
           ownerId: versionId,
@@ -434,14 +356,11 @@ export async function createDatasetVersion(
           format: 'JSONL',
           checksumSha256: trainWritten.checksum,
           sizeBytes: trainWritten.sizeBytes,
-        })
-        .returning();
+        });
 
-      let validationArtifactId: string | null = null;
-      if (storedValidation && validationKey && validationWritten) {
-        const [validationArtifact] = await tx
-          .insert(artifacts)
-          .values({
+        let validationArtifactId: string | null = null;
+        if (storedValidation && validationKey && validationWritten) {
+          const validationArtifact = await ports.artifacts.insert({
             projectId: dataset.projectId,
             ownerType: 'DATASET_VERSION',
             ownerId: versionId,
@@ -452,21 +371,18 @@ export async function createDatasetVersion(
             format: 'JSONL',
             checksumSha256: validationWritten.checksum,
             sizeBytes: validationWritten.sizeBytes,
-          })
-          .returning();
-        validationArtifactId = validationArtifact?.id ?? null;
-      }
+          });
+          validationArtifactId = validationArtifact.id;
+        }
 
-      const manifest: DatasetVersionManifest = {
-        ...emptyManifest,
-        trainArtifactId: trainArtifact?.id ?? null,
-        validationArtifactId,
-        duplicateRowCount: readyReport.duplicateRows,
-      };
+        const manifest = {
+          ...emptyManifest,
+          trainArtifactId: trainArtifact.id,
+          validationArtifactId,
+          duplicateRowCount: readyReport.duplicateRows,
+        };
 
-      const [row] = await tx
-        .insert(datasetVersions)
-        .values({
+        const row = await ports.datasets.insertVersion({
           id: versionId,
           datasetId,
           versionNumber: nextVersion,
@@ -481,128 +397,90 @@ export async function createDatasetVersion(
           status: 'READY',
           validationReportJson: readyReport,
           createdBy: 'LOCAL_USER',
-        })
-        .returning();
+        });
 
-      await tx
-        .update(datasets)
-        .set({ updatedAt: new Date() })
-        .where(eq(datasets.id, datasetId));
-
-      if (!row) {
-        throw new Error('Failed to create dataset version');
-      }
-      return row;
-    });
-
-    return mapDatasetVersion(version);
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
-}
-
-export async function previewDatasetVersion(
-  db: AppDatabase,
-  storage: ArtifactStorage,
-  versionId: string,
-  limit = 20,
-): Promise<DatasetPreviewResponse> {
-  const version = await getDatasetVersion(db, versionId);
-  if (version.status !== 'READY') {
-    throw new DatasetValidationError('Only READY dataset versions can be previewed');
-  }
-
-  const artifactRows = await db
-    .select()
-    .from(artifacts)
-    .where(and(eq(artifacts.ownerType, 'DATASET_VERSION'), eq(artifacts.ownerId, versionId)))
-    .orderBy(asc(artifacts.kind));
-
-  const items: DatasetPreviewResponse['items'] = [];
-  let remaining = Math.max(1, Math.min(limit, 100));
-
-  for (const artifact of artifactRows) {
-    if (remaining <= 0) break;
-    const split = artifact.kind === 'DATASET_VALIDATION_JSONL' ? 'validation' : 'train';
-    const stream = await storage.get(artifact.storageKey);
-    const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    let line = 0;
-    for await (const raw of rl) {
-      if (!raw.trim()) continue;
-      line += 1;
-      items.push({
-        line,
-        split,
-        record: JSON.parse(raw) as unknown,
+        await ports.datasets.touch(datasetId, this.clock.now());
+        return row;
       });
-      remaining -= 1;
-      if (remaining <= 0) break;
+
+      return mapDatasetVersion(version);
+    } finally {
+      await this.storage.removeTree(workDir);
     }
   }
 
-  return {
-    versionId,
-    items,
-    truncated: items.length >= limit,
-  };
-}
+  async previewDatasetVersion(versionId: string, limit = 20): Promise<DatasetPreviewResponse> {
+    const version = await this.getDatasetVersion(versionId);
+    if (version.status !== 'READY') {
+      throw new DatasetValidationError('Only READY dataset versions can be previewed');
+    }
 
-export async function tombstoneDatasetVersion(
-  db: AppDatabase,
-  storage: ArtifactStorage,
-  versionId: string,
-): Promise<DatasetVersion> {
-  const [row] = await db.select().from(datasetVersions).where(eq(datasetVersions.id, versionId)).limit(1);
-  if (!row) {
-    throw new DatasetVersionNotFoundError(versionId);
+    const artifactRows = await this.unitOfWork.ports.artifacts.listByOwner('DATASET_VERSION', versionId);
+
+    const items: DatasetPreviewResponse['items'] = [];
+    let remaining = Math.max(1, Math.min(limit, 100));
+
+    for (const artifact of artifactRows) {
+      if (remaining <= 0) break;
+      const split = artifact.kind === 'DATASET_VALIDATION_JSONL' ? 'validation' : 'train';
+      const stream = await this.storage.get(artifact.storageKey);
+      const rl = createInterface({ input: stream, crlfDelay: Infinity });
+      let line = 0;
+      for await (const raw of rl) {
+        if (!raw.trim()) continue;
+        line += 1;
+        items.push({
+          line,
+          split,
+          record: JSON.parse(raw) as unknown,
+        });
+        remaining -= 1;
+        if (remaining <= 0) break;
+      }
+    }
+
+    return {
+      versionId,
+      items,
+      truncated: items.length >= limit,
+    };
   }
-  if (row.status === 'DELETING') {
-    return mapDatasetVersion(row);
-  }
 
-  const ownedArtifacts = await db
-    .select()
-    .from(artifacts)
-    .where(and(eq(artifacts.ownerType, 'DATASET_VERSION'), eq(artifacts.ownerId, versionId)));
+  async tombstoneDatasetVersion(versionId: string): Promise<DatasetVersion> {
+    const row = await this.datasets.findVersionById(versionId);
+    if (!row) {
+      throw new DatasetVersionNotFoundError(versionId);
+    }
+    if (row.status === 'DELETING') {
+      return mapDatasetVersion(row);
+    }
 
-  for (const artifact of ownedArtifacts) {
-    await storage.delete(artifact.storageKey);
-  }
+    const ownedArtifacts = await this.unitOfWork.ports.artifacts.listByOwner(
+      'DATASET_VERSION',
+      versionId,
+    );
 
-  if (ownedArtifacts.length > 0) {
-    await db
-      .delete(artifacts)
-      .where(and(eq(artifacts.ownerType, 'DATASET_VERSION'), eq(artifacts.ownerId, versionId)));
-  }
+    for (const artifact of ownedArtifacts) {
+      await this.storage.delete(artifact.storageKey);
+    }
 
-  const [updated] = await db
-    .update(datasetVersions)
-    .set({
+    if (ownedArtifacts.length > 0) {
+      await this.unitOfWork.ports.artifacts.deleteByOwner('DATASET_VERSION', versionId);
+    }
+
+    const updated = await this.datasets.updateVersion(versionId, {
       status: 'DELETING',
       manifestJson: {
         ...row.manifestJson,
         trainArtifactId: null,
         validationArtifactId: null,
       },
-    })
-    .where(eq(datasetVersions.id, versionId))
-    .returning();
+    });
 
-  if (!updated) {
-    throw new DatasetVersionNotFoundError(versionId);
+    if (!updated) {
+      throw new DatasetVersionNotFoundError(versionId);
+    }
+
+    return mapDatasetVersion(updated);
   }
-
-  return mapDatasetVersion(updated);
-}
-
-/** Helper used by project deletion guard. */
-export async function countActiveDatasetsForProject(
-  db: AppDatabase,
-  projectId: string,
-): Promise<number> {
-  const rows = await db
-    .select({ id: datasets.id })
-    .from(datasets)
-    .where(and(eq(datasets.projectId, projectId), isNull(datasets.deletedAt)));
-  return rows.length;
 }

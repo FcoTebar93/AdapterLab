@@ -10,12 +10,12 @@ import type { Clock } from '../../domain/ports/clock.js';
 import type { HuggingFaceCatalog } from '../../domain/ports/huggingface-catalog.js';
 import { isUniqueViolation } from '../../domain/shared/db-errors.js';
 import { toIso } from '../../domain/shared/time.js';
-import { normalizeGated } from '../../modules/models/huggingface.js';
+import { normalizeGated } from '../../domain/models/gated.js';
 import {
   classifyModelSupport,
   listRegisteredModels,
   lookupSupportedModel,
-} from '../../modules/models/registry.js';
+} from '../../domain/models/registry.js';
 
 export class ModelServiceError extends Error {
   constructor(

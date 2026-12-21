@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { buildDeterministicZip, contentFingerprintForFiles, sha256Buffer } from '../src/modules/adapters/zip.js';
+import { buildDeterministicZip, contentFingerprintForFiles, sha256Buffer } from '../src/domain/adapters/zip.js';
 
 describe('deterministic adapter ZIP', () => {
   it('produces identical bytes for the same entries regardless of input order', () => {

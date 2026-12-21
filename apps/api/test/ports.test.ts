@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocatePort, isPortFree } from '../src/modules/deployments/ports.js';
+import { allocatePort, isPortFree } from '../src/adapters/process/allocate-port.js';
 
 describe('inference port allocation', () => {
   it('finds a free loopback port in range', async () => {

@@ -3,12 +3,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-import psycopg
-
-from adapterlab_worker.adapters.postgres_stores import PostgresJobStore
 from adapterlab_worker.application.execute_evaluation import ExecuteEvaluationJob
 from adapterlab_worker.application.execute_training import ExecuteTrainingJob
-from adapterlab_worker.persistence.jobs import TERMINAL_STATUSES
+from adapterlab_worker.domain.ports import WorkerStores
+from adapterlab_worker.domain.records import TERMINAL_STATUSES
 from adapterlab_worker.settings import WorkerSettings
 
 logger = logging.getLogger(__name__)
@@ -32,14 +30,14 @@ class ClaimAndDispatchJob:
 
     def execute(
         self,
-        conn: psycopg.Connection,
+        stores: WorkerStores,
         settings: WorkerSettings,
         *,
         job_id: str,
         worker_id: str,
         event_type: str,
     ) -> DispatchResult:
-        jobs = PostgresJobStore(conn)
+        jobs = stores.jobs
         job = jobs.fetch_job(job_id)
         if job is None:
             logger.warning("Job %s missing; acknowledging stream entry", job_id)
@@ -74,7 +72,7 @@ class ClaimAndDispatchJob:
         try:
             if claimed.kind == "TRAINING":
                 self._training.execute(
-                    conn,
+                    stores,
                     settings,
                     job_id=claimed.id,
                     worker_id=worker_id,
@@ -82,7 +80,7 @@ class ClaimAndDispatchJob:
                 )
             elif claimed.kind == "EVALUATION":
                 self._evaluation.execute(
-                    conn,
+                    stores,
                     settings,
                     job_id=claimed.id,
                     worker_id=worker_id,

@@ -1,11 +1,15 @@
 import fp from 'fastify-plugin';
 import type { FastifyInstance } from 'fastify';
-import { startOutboxDispatcher } from '../modules/jobs/outbox.js';
+import { startOutboxDispatcher } from '../application/jobs/outbox.js';
 
 async function outboxPlugin(app: FastifyInstance): Promise<void> {
+  if (!app.container.jobQueue) {
+    return;
+  }
+
   const stop = startOutboxDispatcher({
-    db: app.drizzle,
-    redis: app.redis,
+    outbox: app.container.unitOfWork.ports.outbox,
+    queue: app.container.jobQueue,
     log: app.log,
     pollIntervalMs: app.config.outboxPollIntervalMs,
   });
@@ -17,5 +21,5 @@ async function outboxPlugin(app: FastifyInstance): Promise<void> {
 
 export default fp(outboxPlugin, {
   name: 'outbox',
-  dependencies: ['db', 'redis', 'config'],
+  dependencies: ['db', 'redis', 'config', 'container'],
 });

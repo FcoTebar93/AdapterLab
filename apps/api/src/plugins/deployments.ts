@@ -4,7 +4,7 @@ import { pollRunningDeployments } from '../adapters/process/deployment-superviso
 
 async function deploymentsPlugin(app: FastifyInstance): Promise<void> {
   const stopPolling = await pollRunningDeployments(
-    app.drizzle,
+    app.container.unitOfWork.ports.deployments,
     app.log,
     app.config.deploymentHealthPollMs,
   );
@@ -16,5 +16,5 @@ async function deploymentsPlugin(app: FastifyInstance): Promise<void> {
 
 export default fp(deploymentsPlugin, {
   name: 'deployments-supervisor',
-  dependencies: ['db', 'config'],
+  dependencies: ['db', 'config', 'container'],
 });

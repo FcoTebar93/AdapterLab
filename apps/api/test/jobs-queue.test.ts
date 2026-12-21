@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JOBS_CONSUMER_GROUP, JOBS_STREAM } from '../src/modules/jobs/queue.js';
+import { JOBS_CONSUMER_GROUP, JOBS_STREAM } from '../src/adapters/queue/redis-streams.js';
 import { loadConfig } from '../src/config.js';
 
 describe('job queue constants', () => {

@@ -5,12 +5,14 @@ import logging
 import shutil
 from typing import Any
 
-import psycopg
-
 from adapterlab_worker.adapters.filesystem_artifacts import LocalFilesystemArtifactStore
-from adapterlab_worker.adapters.postgres_stores import PostgresEvaluationStore, PostgresJobStore
 from adapterlab_worker.contracts import EvaluationJobSpec
-from adapterlab_worker.domain.ports import ArtifactStore, EvaluationEnginePort
+from adapterlab_worker.domain.ports import (
+    ArtifactStore,
+    EvaluationEnginePort,
+    EvaluationStore,
+    JobStore,
+)
 from adapterlab_worker.evaluation.engine import EvaluationEngine
 from adapterlab_worker.evaluation.report import build_summary, write_report_jsonl
 from adapterlab_worker.settings import WorkerSettings
@@ -19,20 +21,19 @@ logger = logging.getLogger(__name__)
 
 
 def execute_evaluation_job(
-    conn: psycopg.Connection,
     settings: WorkerSettings,
     *,
     job_id: str,
     worker_id: str,
     payload: dict[str, Any],
+    jobs: JobStore,
+    evaluations: EvaluationStore,
     engine: EvaluationEnginePort | None = None,
     artifacts: ArtifactStore | None = None,
 ) -> None:
     spec = EvaluationJobSpec.model_validate(payload)
     engine = engine or EvaluationEngine()
     artifacts = artifacts or LocalFilesystemArtifactStore(settings.data_dir)
-    jobs = PostgresJobStore(conn)
-    evaluations = PostgresEvaluationStore(conn)
 
     evaluations.update_evaluation_run(spec.evaluation_run_id, status="PREPARING", started=True)
     jobs.update_job_status(job_id, "PREPARING", worker_id=worker_id, heartbeat=True)

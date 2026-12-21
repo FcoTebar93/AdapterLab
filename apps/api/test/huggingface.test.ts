@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { HuggingFaceClient } from '../src/modules/models/huggingface.js';
+import { HuggingFaceClient } from '../src/adapters/huggingface/huggingface-client.js';
 
 describe('HuggingFaceClient', () => {
   it('searches metadata without downloading weights', async () => {

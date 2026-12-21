@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import psycopg
-
-from adapterlab_worker.domain.ports import GpuLock, TrainingEngine
+from adapterlab_worker.domain.ports import GpuLock, TrainingEngine, WorkerStores
 from adapterlab_worker.settings import WorkerSettings
 from adapterlab_worker.training.executor import execute_training_job
 
@@ -20,7 +18,7 @@ class ExecuteTrainingJob:
 
     def execute(
         self,
-        conn: psycopg.Connection,
+        stores: WorkerStores,
         settings: WorkerSettings,
         *,
         job_id: str,
@@ -28,11 +26,13 @@ class ExecuteTrainingJob:
         payload: dict[str, Any],
     ) -> None:
         execute_training_job(
-            conn,
             settings,
             job_id=job_id,
             worker_id=worker_id,
             payload=payload,
+            jobs=stores.jobs,
+            training_runs=stores.training_runs,
+            adapters=stores.adapters,
             engine=self._engine,
             gpu_lock=self._gpu_lock,
         )

@@ -7,33 +7,25 @@ import type {
   DeploymentStartJobSpec,
   DeploymentStatus,
 } from '@adapterlab/contracts';
-import { and, desc, eq, inArray } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../../config.js';
-import type { AppDatabase } from '../../db/client.js';
-import {
-  adapterVersions,
-  adapters,
-  baseModels,
-  deployments,
-  jobEvents,
-  jobs,
-  projects,
-  type DeploymentRow,
-} from '../../db/schema/index.js';
-import { getGpuLease } from '../../modules/deployments/gpu-lease.js';
-import { allocatePort } from '../../modules/deployments/ports.js';
-import {
-  startRuntimeProcess,
-  stopRuntimeProcess,
-  type SupervisorLogger,
-} from '../../adapters/process/deployment-supervisor.js';
+import type { AdapterRepository } from '../../domain/ports/adapter-repository.js';
+import type { Clock } from '../../domain/ports/clock.js';
+import type { DeploymentRepository } from '../../domain/ports/deployment-repository.js';
+import type { GpuLeasePort } from '../../domain/ports/gpu-lease.js';
+import type { PortAllocator } from '../../domain/ports/port-allocator.js';
+import type { ProjectRepository } from '../../domain/ports/project-repository.js';
+import type { RuntimeProcessPort } from '../../domain/ports/runtime-process.js';
+import type { UnitOfWork } from '../../domain/ports/unit-of-work.js';
+import type { DeploymentRecord } from '../../domain/deployments/deployment-record.js';
+import { requireProject } from '../../domain/shared/project-guard.js';
+import { toIso } from '../../domain/shared/time.js';
 
-const ACTIVE_STATUSES = ['QUEUED', 'STARTING', 'RUNNING', 'UNHEALTHY', 'STOPPING'] as const;
-
-function toIso(value: Date | null | undefined): string | null {
-  return value ? value.toISOString() : null;
-}
+export type SupervisorLogger = {
+  info: (obj: object | string, msg?: string) => void;
+  warn: (obj: object | string, msg?: string) => void;
+  error: (obj: object | string, msg?: string) => void;
+};
 
 export class DeploymentValidationError extends Error {
   constructor(message: string) {
@@ -49,9 +41,8 @@ export class DeploymentNotFoundError extends Error {
   }
 }
 
-function mapDeployment(row: DeploymentRow): Deployment {
-  const endpointUrl =
-    row.port && row.host ? `http://${row.host}:${row.port}` : null;
+function mapDeployment(row: DeploymentRecord): Deployment {
+  const endpointUrl = row.port && row.host ? `http://${row.host}:${row.port}` : null;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -88,341 +79,309 @@ function defaultConfig(input: CreateDeploymentRequest, host: '127.0.0.1'): Deplo
   };
 }
 
-async function requireProject(db: AppDatabase, projectId: string): Promise<void> {
-  const [row] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).limit(1);
-  if (!row) {
-    throw new DeploymentValidationError(`Project not found: ${projectId}`);
-  }
-}
+export class DeploymentUseCases {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly adapters: AdapterRepository,
+    private readonly deployments: DeploymentRepository,
+    private readonly gpuLease: GpuLeasePort,
+    private readonly runtime: RuntimeProcessPort,
+    private readonly ports: PortAllocator,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+    private readonly config: AppConfig,
+  ) {}
 
-export async function listDeployments(db: AppDatabase, projectId: string): Promise<Deployment[]> {
-  await requireProject(db, projectId);
-  const rows = await db
-    .select()
-    .from(deployments)
-    .where(eq(deployments.projectId, projectId))
-    .orderBy(desc(deployments.createdAt))
-    .limit(100);
-  return rows.map(mapDeployment);
-}
-
-export async function getDeployment(db: AppDatabase, id: string): Promise<Deployment> {
-  const [row] = await db.select().from(deployments).where(eq(deployments.id, id)).limit(1);
-  if (!row) throw new DeploymentNotFoundError(id);
-  return mapDeployment(row);
-}
-
-export async function createDeployment(
-  db: AppDatabase,
-  config: AppConfig,
-  log: SupervisorLogger,
-  projectId: string,
-  input: CreateDeploymentRequest,
-): Promise<Deployment> {
-  await requireProject(db, projectId);
-  if (config.inferenceHost !== '127.0.0.1') {
-    throw new DeploymentValidationError('Inference host must be 127.0.0.1');
-  }
-
-  const existingLease = await getGpuLease(config.dataDir);
-  if (existingLease?.ownerType === 'TRAINING') {
-    throw new DeploymentValidationError(
-      `GPU lease held by TRAINING ${existingLease.ownerId}. Stop training before deploying.`,
-    );
-  }
-
-  const [adapterVersion] = await db
-    .select({
-      version: adapterVersions,
-      adapter: adapters,
-      model: baseModels,
-    })
-    .from(adapterVersions)
-    .innerJoin(adapters, eq(adapters.id, adapterVersions.adapterId))
-    .innerJoin(baseModels, eq(baseModels.id, adapterVersions.baseModelId))
-    .where(
-      and(eq(adapterVersions.id, input.adapterVersionId), eq(adapters.projectId, projectId)),
-    )
-    .limit(1);
-
-  if (!adapterVersion) {
-    throw new DeploymentValidationError(
-      `Adapter version not found in project: ${input.adapterVersionId}`,
-    );
-  }
-  if (adapterVersion.version.status !== 'READY') {
-    throw new DeploymentValidationError(
-      `Adapter version must be READY (status=${adapterVersion.version.status})`,
-    );
-  }
-
-  const active = await db
-    .select({ id: deployments.id, status: deployments.status })
-    .from(deployments)
-    .where(
-      and(
-        eq(deployments.projectId, projectId),
-        inArray(deployments.status, [...ACTIVE_STATUSES]),
-      ),
-    )
-    .limit(1);
-  if (active[0]) {
-    throw new DeploymentValidationError(
-      `Project already has an active deployment (${active[0].id} status=${active[0].status}). Stop it first.`,
-    );
-  }
-
-  const reservedPorts = new Set(
-    (
-      await db
-        .select({ port: deployments.port })
-        .from(deployments)
-        .where(inArray(deployments.status, [...ACTIVE_STATUSES]))
-    )
-      .map((row) => row.port)
-      .filter((port): port is number => typeof port === 'number'),
-  );
-
-  let port: number;
-  try {
-    port = await allocatePort(
-      config.inferenceHost,
-      config.inferencePortStart,
-      config.inferencePortEnd,
-      reservedPorts,
-    );
-  } catch (error) {
-    throw new DeploymentValidationError(error instanceof Error ? error.message : String(error));
-  }
-
-  const deploymentConfig = defaultConfig(input, '127.0.0.1');
-  const deploymentId = randomUUID();
-  const jobId = randomUUID();
-  const now = new Date();
-
-  const jobSpec: DeploymentStartJobSpec = {
-    schemaVersion: 1,
-    kind: 'DEPLOYMENT_START',
-    jobId,
-    projectId,
-    deploymentId,
-    adapterVersionId: adapterVersion.version.id,
-    baseModel: {
-      id: adapterVersion.model.id,
-      provider: 'HUGGING_FACE',
-      modelId: adapterVersion.model.modelId,
-      revision: adapterVersion.version.trainingManifestJson.baseModelRevision,
-      trustRemoteCode: false,
-    },
-    adapter: {
-      adapterId: adapterVersion.adapter.id,
-      adapterVersionId: adapterVersion.version.id,
-      rootStorageKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
-    },
-    endpoint: {
-      host: '127.0.0.1',
-      port,
-    },
-    config: deploymentConfig,
-  };
-
-  await db.transaction(async (tx) => {
-    await tx.insert(jobs).values({
-      id: jobId,
+  async listDeployments(projectId: string): Promise<Deployment[]> {
+    await requireProject(
+      this.projects,
       projectId,
+      (message) => new DeploymentValidationError(message),
+    );
+    const rows = await this.deployments.listByProject(projectId);
+    return rows.map(mapDeployment);
+  }
+
+  async getDeployment(id: string): Promise<Deployment> {
+    const row = await this.deployments.findById(id);
+    if (!row) throw new DeploymentNotFoundError(id);
+    return mapDeployment(row);
+  }
+
+  async createDeployment(
+    log: SupervisorLogger,
+    projectId: string,
+    input: CreateDeploymentRequest,
+  ): Promise<Deployment> {
+    await requireProject(
+      this.projects,
+      projectId,
+      (message) => new DeploymentValidationError(message),
+    );
+    if (this.config.inferenceHost !== '127.0.0.1') {
+      throw new DeploymentValidationError('Inference host must be 127.0.0.1');
+    }
+
+    const existingLease = await this.gpuLease.get();
+    if (existingLease?.ownerType === 'TRAINING') {
+      throw new DeploymentValidationError(
+        `GPU lease held by TRAINING ${existingLease.ownerId}. Stop training before deploying.`,
+      );
+    }
+
+    const adapterVersion = await this.adapters.findReadyVersionInProject(
+      input.adapterVersionId,
+      projectId,
+    );
+
+    if (!adapterVersion || !adapterVersion.model) {
+      throw new DeploymentValidationError(
+        `Adapter version not found in project: ${input.adapterVersionId}`,
+      );
+    }
+    if (adapterVersion.version.status !== 'READY') {
+      throw new DeploymentValidationError(
+        `Adapter version must be READY (status=${adapterVersion.version.status})`,
+      );
+    }
+
+    const active = await this.deployments.findActiveInProject(projectId);
+    if (active) {
+      throw new DeploymentValidationError(
+        `Project already has an active deployment (${active.id} status=${active.status}). Stop it first.`,
+      );
+    }
+
+    const reservedPorts = new Set(await this.deployments.listReservedPorts());
+
+    let port: number;
+    try {
+      port = await this.ports.allocate(
+        this.config.inferenceHost,
+        this.config.inferencePortStart,
+        this.config.inferencePortEnd,
+        reservedPorts,
+      );
+    } catch (error) {
+      throw new DeploymentValidationError(error instanceof Error ? error.message : String(error));
+    }
+
+    const deploymentConfig = defaultConfig(input, '127.0.0.1');
+    const deploymentId = randomUUID();
+    const jobId = randomUUID();
+    const now = this.clock.now();
+
+    const jobSpec: DeploymentStartJobSpec = {
+      schemaVersion: 1,
       kind: 'DEPLOYMENT_START',
-      status: 'QUEUED',
-      payloadJson: jobSpec,
-      schemaVersion: 1,
-      attempt: 0,
-      maxAttempts: 1,
-      idempotencyKey: `deployment-start:${deploymentId}`,
-      deploymentId,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await tx.insert(jobEvents).values({
       jobId,
-      eventType: 'STATE_CHANGED',
-      sequence: 1,
-      payloadJson: { status: 'QUEUED', message: 'Deployment start queued', deploymentId },
-    });
-    await tx.insert(deployments).values({
-      id: deploymentId,
       projectId,
+      deploymentId,
       adapterVersionId: adapterVersion.version.id,
-      runtime: 'TRANSFORMERS_PEFT',
-      status: 'QUEUED',
-      host: '127.0.0.1',
-      port,
-      processId: null,
-      configJson: deploymentConfig,
-      healthJson: null,
-      startJobId: jobId,
-      createdAt: now,
-      updatedAt: now,
-    });
-  });
-
-  void startRuntimeProcess(db, log, {
-    deploymentId,
-    jobId,
-    host: '127.0.0.1',
-    port,
-    dataDir: config.dataDir,
-    baseModelId: adapterVersion.model.modelId,
-    baseRevision: adapterVersion.version.trainingManifestJson.baseModelRevision,
-    adapterRootKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
-    dtype: deploymentConfig.dtype,
-    corsOrigin: config.corsOrigin,
-    leaseSeconds: config.gpuLeaseSeconds,
-    healthPollMs: config.deploymentHealthPollMs,
-    readyTimeoutMs: config.deploymentReadyTimeoutMs,
-  }).catch(async (error: unknown) => {
-    log.error({ err: error, deploymentId }, 'Deployment start failed');
-  });
-
-  return getDeployment(db, deploymentId);
-}
-
-export async function stopDeployment(
-  db: AppDatabase,
-  config: AppConfig,
-  log: SupervisorLogger,
-  id: string,
-): Promise<Deployment> {
-  const [row] = await db.select().from(deployments).where(eq(deployments.id, id)).limit(1);
-  if (!row) throw new DeploymentNotFoundError(id);
-  if (['STOPPED', 'FAILED'].includes(row.status)) {
-    return mapDeployment(row);
-  }
-  if (row.status === 'STOPPING') {
-    return mapDeployment(row);
-  }
-
-  const stopJobId = randomUUID();
-  const now = new Date();
-  await db.transaction(async (tx) => {
-    await tx.insert(jobs).values({
-      id: stopJobId,
-      projectId: row.projectId,
-      kind: 'DEPLOYMENT_STOP',
-      status: 'QUEUED',
-      payloadJson: {
-        schemaVersion: 1,
-        kind: 'DEPLOYMENT_STOP',
-        jobId: stopJobId,
-        projectId: row.projectId,
-        deploymentId: row.id,
+      baseModel: {
+        id: adapterVersion.model.id,
+        provider: 'HUGGING_FACE',
+        modelId: adapterVersion.model.modelId,
+        revision: adapterVersion.version.trainingManifestJson.baseModelRevision,
+        trustRemoteCode: false,
       },
-      schemaVersion: 1,
-      attempt: 0,
-      maxAttempts: 1,
-      idempotencyKey: `deployment-stop:${row.id}:${now.toISOString()}`,
-      deploymentId: row.id,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await tx.insert(jobEvents).values({
-      jobId: stopJobId,
-      eventType: 'STATE_CHANGED',
-      sequence: 1,
-      payloadJson: { status: 'QUEUED', message: 'Deployment stop requested' },
-    });
-    await tx
-      .update(deployments)
-      .set({ stopJobId, status: 'STOPPING', updatedAt: now })
-      .where(eq(deployments.id, row.id));
-  });
-
-  await stopRuntimeProcess(db, log, {
-    deploymentId: row.id,
-    dataDir: config.dataDir,
-    reason: 'User stop',
-    stopJobId,
-  });
-
-  return getDeployment(db, id);
-}
-
-export async function chatCompletions(
-  db: AppDatabase,
-  id: string,
-  body: DeploymentChatRequest,
-): Promise<DeploymentChatResponse> {
-  const deployment = await getDeployment(db, id);
-  if (deployment.status !== 'RUNNING' && deployment.status !== 'UNHEALTHY') {
-    throw new DeploymentValidationError(
-      `Deployment must be RUNNING to chat (status=${deployment.status})`,
-    );
-  }
-  if (!deployment.port) {
-    throw new DeploymentValidationError('Deployment has no allocated port');
-  }
-
-  const url = `http://${deployment.host}:${deployment.port}/v1/chat/completions`;
-  const upstream = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: `adapterlab:${deployment.adapterVersionId}`,
-      messages: body.messages,
-      max_tokens: body.maxTokens ?? deployment.config.maxNewTokens,
-      temperature: body.temperature ?? deployment.config.temperature,
-      top_p: body.topP ?? deployment.config.topP,
-      stream: false,
-    }),
-    signal: AbortSignal.timeout(120_000),
-  });
-
-  if (!upstream.ok) {
-    const text = await upstream.text();
-    throw new DeploymentValidationError(
-      `Inference runtime error (${upstream.status}): ${text.slice(0, 500)}`,
-    );
-  }
-
-  const raw = (await upstream.json()) as {
-    id: string;
-    object: string;
-    created: number;
-    model: string;
-    choices: Array<{
-      index: number;
-      message: { role: 'assistant' | 'user' | 'system'; content: string };
-      finish_reason?: string | null;
-    }>;
-    usage?: {
-      prompt_tokens?: number;
-      completion_tokens?: number;
-      total_tokens?: number;
+      adapter: {
+        adapterId: adapterVersion.adapter.id,
+        adapterVersionId: adapterVersion.version.id,
+        rootStorageKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
+      },
+      endpoint: {
+        host: '127.0.0.1',
+        port,
+      },
+      config: deploymentConfig,
     };
-  };
 
-  const choice = raw.choices?.[0];
-  if (!choice) {
-    throw new DeploymentValidationError('Inference runtime returned no choices');
+    await this.unitOfWork.transaction(async (ports) => {
+      await ports.jobs.insert({
+        id: jobId,
+        projectId,
+        kind: 'DEPLOYMENT_START',
+        status: 'QUEUED',
+        payloadJson: jobSpec,
+        schemaVersion: 1,
+        attempt: 0,
+        maxAttempts: 1,
+        idempotencyKey: `deployment-start:${deploymentId}`,
+        deploymentId,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ports.jobs.insertEvent({
+        jobId,
+        eventType: 'STATE_CHANGED',
+        sequence: 1,
+        payloadJson: { status: 'QUEUED', message: 'Deployment start queued', deploymentId },
+      });
+      await ports.deployments.insert({
+        id: deploymentId,
+        projectId,
+        adapterVersionId: adapterVersion.version.id,
+        status: 'QUEUED',
+        host: '127.0.0.1',
+        port,
+        configJson: deploymentConfig,
+        startJobId: jobId,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    void this.runtime
+      .start({
+        deploymentId,
+        jobId,
+        host: '127.0.0.1',
+        port,
+        dataDir: this.config.dataDir,
+        baseModelId: adapterVersion.model.modelId,
+        baseRevision: adapterVersion.version.trainingManifestJson.baseModelRevision,
+        adapterRootKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
+        dtype: deploymentConfig.dtype,
+        corsOrigin: this.config.corsOrigin,
+        leaseSeconds: this.config.gpuLeaseSeconds,
+        healthPollMs: this.config.deploymentHealthPollMs,
+        readyTimeoutMs: this.config.deploymentReadyTimeoutMs,
+      })
+      .catch(async (error: unknown) => {
+        log.error({ err: error, deploymentId }, 'Deployment start failed');
+      });
+
+    return this.getDeployment(deploymentId);
   }
 
-  return {
-    id: raw.id,
-    object: 'chat.completion',
-    created: raw.created,
-    model: raw.model,
-    choices: [
-      {
-        index: choice.index,
-        message: {
-          role: choice.message.role,
-          content: choice.message.content,
+  async stopDeployment(log: SupervisorLogger, id: string): Promise<Deployment> {
+    const row = await this.deployments.findById(id);
+    if (!row) throw new DeploymentNotFoundError(id);
+    if (['STOPPED', 'FAILED'].includes(row.status)) {
+      return mapDeployment(row);
+    }
+    if (row.status === 'STOPPING') {
+      return mapDeployment(row);
+    }
+
+    const stopJobId = randomUUID();
+    const now = this.clock.now();
+    await this.unitOfWork.transaction(async (ports) => {
+      await ports.jobs.insert({
+        id: stopJobId,
+        projectId: row.projectId,
+        kind: 'DEPLOYMENT_STOP',
+        status: 'QUEUED',
+        payloadJson: {
+          schemaVersion: 1,
+          kind: 'DEPLOYMENT_STOP',
+          jobId: stopJobId,
+          projectId: row.projectId,
+          deploymentId: row.id,
         },
-        finishReason: choice.finish_reason ?? null,
+        schemaVersion: 1,
+        attempt: 0,
+        maxAttempts: 1,
+        idempotencyKey: `deployment-stop:${row.id}:${now.toISOString()}`,
+        deploymentId: row.id,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ports.jobs.insertEvent({
+        jobId: stopJobId,
+        eventType: 'STATE_CHANGED',
+        sequence: 1,
+        payloadJson: { status: 'QUEUED', message: 'Deployment stop requested' },
+      });
+      await ports.deployments.update(row.id, { stopJobId, status: 'STOPPING', updatedAt: now });
+    });
+
+    await this.runtime.stop({
+      deploymentId: row.id,
+      dataDir: this.config.dataDir,
+      reason: 'User stop',
+      stopJobId,
+    });
+
+    return this.getDeployment(id);
+  }
+
+  async chatCompletions(id: string, body: DeploymentChatRequest): Promise<DeploymentChatResponse> {
+    const deployment = await this.getDeployment(id);
+    if (deployment.status !== 'RUNNING' && deployment.status !== 'UNHEALTHY') {
+      throw new DeploymentValidationError(
+        `Deployment must be RUNNING to chat (status=${deployment.status})`,
+      );
+    }
+    if (!deployment.port) {
+      throw new DeploymentValidationError('Deployment has no allocated port');
+    }
+
+    const url = `http://${deployment.host}:${deployment.port}/v1/chat/completions`;
+    const upstream = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: `adapterlab:${deployment.adapterVersionId}`,
+        messages: body.messages,
+        max_tokens: body.maxTokens ?? deployment.config.maxNewTokens,
+        temperature: body.temperature ?? deployment.config.temperature,
+        top_p: body.topP ?? deployment.config.topP,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+
+    if (!upstream.ok) {
+      const text = await upstream.text();
+      throw new DeploymentValidationError(
+        `Inference runtime error (${upstream.status}): ${text.slice(0, 500)}`,
+      );
+    }
+
+    const raw = (await upstream.json()) as {
+      id: string;
+      object: string;
+      created: number;
+      model: string;
+      choices: Array<{
+        index: number;
+        message: { role: 'assistant' | 'user' | 'system'; content: string };
+        finish_reason?: string | null;
+      }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
+    };
+
+    const choice = raw.choices?.[0];
+    if (!choice) {
+      throw new DeploymentValidationError('Inference runtime returned no choices');
+    }
+
+    return {
+      id: raw.id,
+      object: 'chat.completion',
+      created: raw.created,
+      model: raw.model,
+      choices: [
+        {
+          index: choice.index,
+          message: {
+            role: choice.message.role,
+            content: choice.message.content,
+          },
+          finishReason: choice.finish_reason ?? null,
+        },
+      ],
+      usage: {
+        promptTokens: raw.usage?.prompt_tokens ?? 0,
+        completionTokens: raw.usage?.completion_tokens ?? 0,
+        totalTokens: raw.usage?.total_tokens ?? 0,
       },
-    ],
-    usage: {
-      promptTokens: raw.usage?.prompt_tokens ?? 0,
-      completionTokens: raw.usage?.completion_tokens ?? 0,
-      totalTokens: raw.usage?.total_tokens ?? 0,
-    },
-  };
+    };
+  }
 }

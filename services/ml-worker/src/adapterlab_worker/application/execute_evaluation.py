@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import psycopg
-
-from adapterlab_worker.domain.ports import ArtifactStore, EvaluationEnginePort
+from adapterlab_worker.domain.ports import ArtifactStore, EvaluationEnginePort, WorkerStores
 from adapterlab_worker.evaluation.executor import execute_evaluation_job
 from adapterlab_worker.settings import WorkerSettings
 
@@ -20,7 +18,7 @@ class ExecuteEvaluationJob:
 
     def execute(
         self,
-        conn: psycopg.Connection,
+        stores: WorkerStores,
         settings: WorkerSettings,
         *,
         job_id: str,
@@ -28,11 +26,12 @@ class ExecuteEvaluationJob:
         payload: dict[str, Any],
     ) -> None:
         execute_evaluation_job(
-            conn,
             settings,
             job_id=job_id,
             worker_id=worker_id,
             payload=payload,
+            jobs=stores.jobs,
+            evaluations=stores.evaluations,
             engine=self._engine,
             artifacts=self._artifacts,
         )

@@ -1,1 +1,6 @@
-export * from '../../application/agents/agent-use-cases.js';
+export {
+  AgentAuthError,
+  AgentUseCases,
+  AgentValidationError,
+  mapComputeTargetFull,
+} from '../../application/agents/agent-use-cases.js';

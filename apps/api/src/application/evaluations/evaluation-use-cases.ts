@@ -7,30 +7,18 @@ import type {
   EvaluationRunConfig,
   EvaluationRunStatus,
 } from '@adapterlab/contracts';
-import { and, desc, eq, isNull } from 'drizzle-orm';
-import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
-import type { AppDatabase } from '../../db/client.js';
-import {
-  adapterVersions,
-  adapters,
-  artifacts,
-  baseModels,
-  datasetVersions,
-  datasets,
-  evaluationRuns,
-  jobEvents,
-  jobs,
-  outboxEvents,
-  projects,
-  type EvaluationRunRow,
-} from '../../db/schema/index.js';
+import type { AdapterRepository } from '../../domain/ports/adapter-repository.js';
 import type { ArtifactStorage } from '../../domain/ports/artifact-storage.js';
-
-function toIso(value: Date | null | undefined): string | null {
-  return value ? value.toISOString() : null;
-}
+import type { Clock } from '../../domain/ports/clock.js';
+import type { DatasetRepository } from '../../domain/ports/dataset-repository.js';
+import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.js';
+import type { ProjectRepository } from '../../domain/ports/project-repository.js';
+import type { UnitOfWork } from '../../domain/ports/unit-of-work.js';
+import type { EvaluationRunRecord } from '../../domain/evaluations/evaluation-record.js';
+import { requireProject } from '../../domain/shared/project-guard.js';
+import { toIso } from '../../domain/shared/time.js';
 
 function selectEvaluationArtifactId(manifest: {
   validationArtifactId?: string | null;
@@ -81,7 +69,7 @@ function defaultConfig(input: CreateEvaluationRunRequest): EvaluationRunConfig {
   };
 }
 
-function mapEvaluationRun(row: EvaluationRunRow): EvaluationRun {
+function mapEvaluationRun(row: EvaluationRunRecord): EvaluationRun {
   return {
     id: row.id,
     projectId: row.projectId,
@@ -103,269 +91,228 @@ function mapEvaluationRun(row: EvaluationRunRow): EvaluationRun {
   };
 }
 
-async function requireProject(db: AppDatabase, projectId: string): Promise<void> {
-  const [row] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).limit(1);
-  if (!row) {
-    throw new EvaluationValidationError(`Project not found: ${projectId}`);
-  }
-}
+export class EvaluationUseCases {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly adapters: AdapterRepository,
+    private readonly datasets: DatasetRepository,
+    private readonly evaluations: EvaluationRepository,
+    private readonly storage: ArtifactStorage,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
+  ) {}
 
-export async function listEvaluationRuns(
-  db: AppDatabase,
-  projectId: string,
-  adapterVersionId?: string,
-): Promise<EvaluationRun[]> {
-  await requireProject(db, projectId);
-  const rows = adapterVersionId
-    ? await db
-        .select()
-        .from(evaluationRuns)
-        .where(
-          and(
-            eq(evaluationRuns.projectId, projectId),
-            eq(evaluationRuns.adapterVersionId, adapterVersionId),
-          ),
-        )
-        .orderBy(desc(evaluationRuns.createdAt))
-        .limit(100)
-    : await db
-        .select()
-        .from(evaluationRuns)
-        .where(eq(evaluationRuns.projectId, projectId))
-        .orderBy(desc(evaluationRuns.createdAt))
-        .limit(100);
-  return rows.map(mapEvaluationRun);
-}
-
-export async function getEvaluationRun(db: AppDatabase, id: string): Promise<EvaluationRun> {
-  const [row] = await db.select().from(evaluationRuns).where(eq(evaluationRuns.id, id)).limit(1);
-  if (!row) {
-    throw new EvaluationNotFoundError(id);
-  }
-  return mapEvaluationRun(row);
-}
-
-export async function createEvaluationRun(
-  db: AppDatabase,
-  projectId: string,
-  input: CreateEvaluationRunRequest,
-): Promise<EvaluationRun> {
-  await requireProject(db, projectId);
-  const name = input.name.trim();
-  if (!name) {
-    throw new EvaluationValidationError('Evaluation name is required');
-  }
-  const config = defaultConfig(input);
-
-  const [adapterVersion] = await db
-    .select({
-      version: adapterVersions,
-      adapter: adapters,
-      model: baseModels,
-    })
-    .from(adapterVersions)
-    .innerJoin(adapters, eq(adapters.id, adapterVersions.adapterId))
-    .innerJoin(baseModels, eq(baseModels.id, adapterVersions.baseModelId))
-    .where(
-      and(
-        eq(adapterVersions.id, input.adapterVersionId),
-        eq(adapters.projectId, projectId),
-      ),
-    )
-    .limit(1);
-
-  if (!adapterVersion) {
-    throw new EvaluationValidationError(`Adapter version not found in project: ${input.adapterVersionId}`);
-  }
-  if (adapterVersion.version.status !== 'READY') {
-    throw new EvaluationValidationError(
-      `Adapter version must be READY (status=${adapterVersion.version.status})`,
-    );
-  }
-
-  const catalogueRevision = adapterVersion.model.revision;
-  const trainedRevision = adapterVersion.version.trainingManifestJson.baseModelRevision;
-  assertBaseRevisionCompatible(trainedRevision, catalogueRevision, config.compatibilityMode);
-
-  const [dataset] = await db
-    .select({
-      version: datasetVersions,
-      dataset: datasets,
-    })
-    .from(datasetVersions)
-    .innerJoin(datasets, eq(datasets.id, datasetVersions.datasetId))
-    .where(
-      and(
-        eq(datasetVersions.id, input.datasetVersionId),
-        eq(datasets.projectId, projectId),
-        isNull(datasets.deletedAt),
-      ),
-    )
-    .limit(1);
-
-  if (!dataset) {
-    throw new EvaluationValidationError(`Dataset version not found in project: ${input.datasetVersionId}`);
-  }
-  if (dataset.version.status !== 'READY') {
-    throw new EvaluationValidationError(
-      `Dataset version must be READY (status=${dataset.version.status})`,
-    );
-  }
-
-  const evalArtifactId = selectEvaluationArtifactId(dataset.version.manifestJson);
-  if (!evalArtifactId) {
-    throw new EvaluationValidationError('Dataset version has no usable evaluation artifact');
-  }
-  const [evalArtifact] = await db.select().from(artifacts).where(eq(artifacts.id, evalArtifactId)).limit(1);
-  if (!evalArtifact) {
-    throw new EvaluationValidationError('Evaluation dataset artifact metadata is missing');
-  }
-
-  const rowCount = dataset.version.manifestJson.validationArtifactId
-    ? dataset.version.validationRowCount
-    : dataset.version.trainRowCount;
-  if (rowCount < 1) {
-    throw new EvaluationValidationError('Evaluation dataset has no rows');
-  }
-
-  const evaluationRunId = randomUUID();
-  const jobId = randomUUID();
-  const now = new Date();
-  const reportKey = `projects/${projectId}/evaluations/${evaluationRunId}/report.jsonl`;
-
-  const jobSpec: EvaluationJobSpec = {
-    schemaVersion: 1,
-    kind: 'EVALUATION',
-    jobId,
-    projectId,
-    evaluationRunId,
-    baseModel: {
-      id: adapterVersion.model.id,
-      provider: 'HUGGING_FACE',
-      modelId: adapterVersion.model.modelId,
-      revision: adapterVersion.model.revision,
-      trustRemoteCode: false,
-    },
-    adapter: {
-      adapterId: adapterVersion.adapter.id,
-      adapterVersionId: adapterVersion.version.id,
-      versionNumber: adapterVersion.version.versionNumber,
-      rootStorageKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
-      expectedBaseModelId: adapterVersion.version.trainingManifestJson.baseModelId,
-      expectedBaseRevision: trainedRevision,
-    },
-    dataset: {
-      datasetId: dataset.dataset.id,
-      datasetVersionId: dataset.version.id,
-      schemaType: dataset.version.schemaType as EvaluationJobSpec['dataset']['schemaType'],
-      contentFingerprint: dataset.version.contentFingerprint,
-      evalStorageKey: evalArtifact.storageKey,
-      rowCount,
-    },
-    config,
-    output: { reportKey },
-  };
-
-  await db.transaction(async (tx) => {
-    await tx.insert(jobs).values({
-      id: jobId,
+  async listEvaluationRuns(projectId: string, adapterVersionId?: string): Promise<EvaluationRun[]> {
+    await requireProject(
+      this.projects,
       projectId,
-      kind: 'EVALUATION',
-      status: 'QUEUED',
-      payloadJson: jobSpec,
+      (message) => new EvaluationValidationError(message),
+    );
+    const rows = await this.evaluations.listByProject(projectId, adapterVersionId);
+    return rows.map(mapEvaluationRun);
+  }
+
+  async getEvaluationRun(id: string): Promise<EvaluationRun> {
+    const row = await this.evaluations.findById(id);
+    if (!row) {
+      throw new EvaluationNotFoundError(id);
+    }
+    return mapEvaluationRun(row);
+  }
+
+  async createEvaluationRun(
+    projectId: string,
+    input: CreateEvaluationRunRequest,
+  ): Promise<EvaluationRun> {
+    await requireProject(
+      this.projects,
+      projectId,
+      (message) => new EvaluationValidationError(message),
+    );
+    const name = input.name.trim();
+    if (!name) {
+      throw new EvaluationValidationError('Evaluation name is required');
+    }
+    const config = defaultConfig(input);
+
+    const adapterVersion = await this.adapters.findReadyVersionInProject(
+      input.adapterVersionId,
+      projectId,
+    );
+
+    if (!adapterVersion || !adapterVersion.model) {
+      throw new EvaluationValidationError(`Adapter version not found in project: ${input.adapterVersionId}`);
+    }
+    if (adapterVersion.version.status !== 'READY') {
+      throw new EvaluationValidationError(
+        `Adapter version must be READY (status=${adapterVersion.version.status})`,
+      );
+    }
+
+    const catalogueRevision = adapterVersion.model.revision;
+    const trainedRevision = adapterVersion.version.trainingManifestJson.baseModelRevision;
+    assertBaseRevisionCompatible(trainedRevision, catalogueRevision, config.compatibilityMode);
+
+    const dataset = await this.datasets.findVersionInProject(input.datasetVersionId, projectId);
+
+    if (!dataset) {
+      throw new EvaluationValidationError(`Dataset version not found in project: ${input.datasetVersionId}`);
+    }
+    if (dataset.version.status !== 'READY') {
+      throw new EvaluationValidationError(
+        `Dataset version must be READY (status=${dataset.version.status})`,
+      );
+    }
+
+    const evalArtifactId = selectEvaluationArtifactId(dataset.version.manifestJson);
+    if (!evalArtifactId) {
+      throw new EvaluationValidationError('Dataset version has no usable evaluation artifact');
+    }
+    const evalArtifact = await this.unitOfWork.ports.artifacts.findById(evalArtifactId);
+    if (!evalArtifact) {
+      throw new EvaluationValidationError('Evaluation dataset artifact metadata is missing');
+    }
+
+    const rowCount = dataset.version.manifestJson.validationArtifactId
+      ? dataset.version.validationRowCount
+      : dataset.version.trainRowCount;
+    if (rowCount < 1) {
+      throw new EvaluationValidationError('Evaluation dataset has no rows');
+    }
+
+    const evaluationRunId = randomUUID();
+    const jobId = randomUUID();
+    const now = this.clock.now();
+    const reportKey = `projects/${projectId}/evaluations/${evaluationRunId}/report.jsonl`;
+
+    const jobSpec: EvaluationJobSpec = {
       schemaVersion: 1,
-      attempt: 0,
-      maxAttempts: 2,
-      idempotencyKey: `evaluation:${evaluationRunId}`,
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    await tx.insert(jobEvents).values({
+      kind: 'EVALUATION',
       jobId,
-      eventType: 'STATE_CHANGED',
-      sequence: 1,
-      payloadJson: {
-        status: 'QUEUED',
-        message: 'Evaluation job queued',
-        evaluationRunId,
-      },
-    });
-
-    await tx.insert(outboxEvents).values({
-      aggregateType: 'JOB',
-      aggregateId: jobId,
-      eventType: 'JOB_SUBMITTED',
-      payloadJson: {
-        jobId,
-        schemaVersion: 1,
-        createdAt: now.toISOString(),
-        eventType: 'JOB_SUBMITTED',
-      },
-    });
-
-    await tx.insert(evaluationRuns).values({
-      id: evaluationRunId,
       projectId,
-      name,
-      adapterVersionId: adapterVersion.version.id,
-      datasetVersionId: dataset.version.id,
-      baseModelId: adapterVersion.model.id,
-      status: 'QUEUED',
-      configJson: config,
-      summaryJson: null,
-      reportArtifactId: null,
-      jobId,
-      createdAt: now,
-      updatedAt: now,
+      evaluationRunId,
+      baseModel: {
+        id: adapterVersion.model.id,
+        provider: 'HUGGING_FACE',
+        modelId: adapterVersion.model.modelId,
+        revision: adapterVersion.model.revision,
+        trustRemoteCode: false,
+      },
+      adapter: {
+        adapterId: adapterVersion.adapter.id,
+        adapterVersionId: adapterVersion.version.id,
+        versionNumber: adapterVersion.version.versionNumber,
+        rootStorageKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
+        expectedBaseModelId: adapterVersion.version.trainingManifestJson.baseModelId,
+        expectedBaseRevision: trainedRevision,
+      },
+      dataset: {
+        datasetId: dataset.dataset.id,
+        datasetVersionId: dataset.version.id,
+        schemaType: dataset.version.schemaType as EvaluationJobSpec['dataset']['schemaType'],
+        contentFingerprint: dataset.version.contentFingerprint,
+        evalStorageKey: evalArtifact.storageKey,
+        rowCount,
+      },
+      config,
+      output: { reportKey },
+    };
+
+    await this.unitOfWork.transaction(async (ports) => {
+      await ports.jobs.insert({
+        id: jobId,
+        projectId,
+        kind: 'EVALUATION',
+        status: 'QUEUED',
+        payloadJson: jobSpec,
+        schemaVersion: 1,
+        attempt: 0,
+        maxAttempts: 2,
+        idempotencyKey: `evaluation:${evaluationRunId}`,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await ports.jobs.insertEvent({
+        jobId,
+        eventType: 'STATE_CHANGED',
+        sequence: 1,
+        payloadJson: {
+          status: 'QUEUED',
+          message: 'Evaluation job queued',
+          evaluationRunId,
+        },
+      });
+
+      await ports.outbox.insert({
+        aggregateType: 'JOB',
+        aggregateId: jobId,
+        eventType: 'JOB_SUBMITTED',
+        payloadJson: {
+          jobId,
+          schemaVersion: 1,
+          createdAt: now.toISOString(),
+          eventType: 'JOB_SUBMITTED',
+        },
+      });
+
+      await ports.evaluations.insert({
+        id: evaluationRunId,
+        projectId,
+        name,
+        adapterVersionId: adapterVersion.version.id,
+        datasetVersionId: dataset.version.id,
+        baseModelId: adapterVersion.model!.id,
+        status: 'QUEUED',
+        configJson: config,
+        jobId,
+        createdAt: now,
+        updatedAt: now,
+      });
     });
-  });
 
-  return getEvaluationRun(db, evaluationRunId);
-}
+    return this.getEvaluationRun(evaluationRunId);
+  }
 
-export async function getEvaluationReport(
-  db: AppDatabase,
-  storage: ArtifactStorage,
-  id: string,
-): Promise<EvaluationReportResponse> {
-  const run = await getEvaluationRun(db, id);
-  if (!run.reportArtifactId) {
+  async getEvaluationReport(id: string): Promise<EvaluationReportResponse> {
+    const run = await this.getEvaluationRun(id);
+    if (!run.reportArtifactId) {
+      return {
+        evaluationRunId: run.id,
+        summary: run.summary,
+        items: [],
+        notes: [
+          run.status === 'SUCCEEDED'
+            ? 'Report artifact missing.'
+            : 'Report not available until the evaluation succeeds.',
+          'GPU generation can be nondeterministic even with a fixed seed.',
+        ],
+      };
+    }
+
+    const artifact = await this.unitOfWork.ports.artifacts.findById(run.reportArtifactId);
+    if (!artifact) {
+      throw new EvaluationValidationError('Report artifact metadata is missing');
+    }
+
+    const stream = await this.storage.get(artifact.storageKey);
+    const items: EvaluationReportRow[] = [];
+    const rl = createInterface({ input: stream, crlfDelay: Infinity });
+    for await (const line of rl) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      items.push(JSON.parse(trimmed) as EvaluationReportRow);
+    }
+
     return {
       evaluationRunId: run.id,
       summary: run.summary,
-      items: [],
+      items,
       notes: [
-        run.status === 'SUCCEEDED'
-          ? 'Report artifact missing.'
-          : 'Report not available until the evaluation succeeds.',
+        ...(run.summary?.notes ?? []),
+        'Side-by-side outputs are for qualitative comparison; AdapterLab does not invent an objective quality score.',
         'GPU generation can be nondeterministic even with a fixed seed.',
       ],
     };
   }
-
-  const [artifact] = await db.select().from(artifacts).where(eq(artifacts.id, run.reportArtifactId)).limit(1);
-  if (!artifact) {
-    throw new EvaluationValidationError('Report artifact metadata is missing');
-  }
-
-  const absolute = storage.absolutePathFor(artifact.storageKey);
-  const items: EvaluationReportRow[] = [];
-  const rl = createInterface({ input: createReadStream(absolute, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    items.push(JSON.parse(trimmed) as EvaluationReportRow);
-  }
-
-  return {
-    evaluationRunId: run.id,
-    summary: run.summary,
-    items,
-    notes: [
-      ...(run.summary?.notes ?? []),
-      'Side-by-side outputs are for qualitative comparison; AdapterLab does not invent an objective quality score.',
-      'GPU generation can be nondeterministic even with a fixed seed.',
-    ],
-  };
 }

@@ -1,1 +1,1 @@
-export * from '../../application/system/maintenance.js';
+export { MaintenanceUseCases } from '../../application/system/maintenance.js';

@@ -7,7 +7,7 @@ import {
   contentFingerprintFor,
   splitRowsDeterministically,
   validateJsonlFile,
-} from '../src/modules/datasets/validate-jsonl.js';
+} from '../src/adapters/files/validate-jsonl.js';
 
 const tempDirs: string[] = [];
 

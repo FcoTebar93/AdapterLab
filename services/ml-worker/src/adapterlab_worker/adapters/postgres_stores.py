@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import psycopg
@@ -171,4 +172,21 @@ class PostgresAdapterRegistry:
             total_bytes=total_bytes,
             staging_adapter_dir=staging_adapter_dir,
             data_dir=data_dir,
+        )
+
+
+@dataclass
+class PostgresWorkerStores:
+    jobs: PostgresJobStore
+    training_runs: PostgresTrainingRunStore
+    evaluations: PostgresEvaluationStore
+    adapters: PostgresAdapterRegistry
+
+    @classmethod
+    def from_connection(cls, conn: psycopg.Connection) -> PostgresWorkerStores:
+        return cls(
+            jobs=PostgresJobStore(conn),
+            training_runs=PostgresTrainingRunStore(conn),
+            evaluations=PostgresEvaluationStore(conn),
+            adapters=PostgresAdapterRegistry(conn),
         )

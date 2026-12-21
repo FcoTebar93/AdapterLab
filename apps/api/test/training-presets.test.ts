@@ -1,7 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import { TrainingRunConfigSchema } from '@adapterlab/contracts';
 import { describe, expect, it } from 'vitest';
-import { listPresetCatalog, resolveTrainingConfig } from '../src/modules/training/presets.js';
+import { listPresetCatalog, resolveTrainingConfig } from '../src/domain/training/presets.js';
 
 describe('training presets', () => {
   it('exposes QUICK, BALANCED and CUSTOM templates', () => {

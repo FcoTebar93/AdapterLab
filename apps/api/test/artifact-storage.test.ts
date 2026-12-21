@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalFilesystemArtifactStorage } from '../src/storage/artifact-storage.js';
+import { LocalFilesystemArtifactStorage } from '../src/adapters/storage/local-filesystem-artifact-storage.js';
 
 const tempDirs: string[] = [];
 

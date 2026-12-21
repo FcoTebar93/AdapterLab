@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyModelSupport, lookupSupportedModel } from '../src/modules/models/registry.js';
+import { classifyModelSupport, lookupSupportedModel } from '../src/domain/models/registry.js';
 
 describe('supported model registry', () => {
   it('classifies allowlisted models as supported', () => {

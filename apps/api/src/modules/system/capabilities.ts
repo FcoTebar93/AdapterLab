@@ -1,1 +1,1 @@
-export * from '../../application/system/capabilities.js';
+export { SystemCapabilitiesUseCases } from '../../application/system/capabilities.js';

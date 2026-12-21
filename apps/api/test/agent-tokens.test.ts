@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateAgentToken, generateTransferToken, hashToken } from '../src/modules/agents/tokens.js';
+import { generateAgentToken, generateTransferToken, hashToken } from '../src/domain/agents/tokens.js';
 
 describe('agent tokens', () => {
   it('hashes deterministically and prefixes agent tokens', () => {

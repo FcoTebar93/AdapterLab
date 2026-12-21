@@ -1,1 +1,1 @@
-export * from '../../application/system/health.js';
+export { HealthUseCases } from '../../application/system/health.js';

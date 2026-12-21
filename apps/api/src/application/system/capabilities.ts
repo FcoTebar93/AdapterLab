@@ -1,10 +1,6 @@
 import type { EngineCapability, SystemCapabilitiesResponse } from '@adapterlab/contracts';
-import type { AppDatabase } from '../../db/client.js';
-import {
-  getLocalComputeTarget,
-  mapComputeTarget,
-  parseStoredHardware,
-} from './compute-targets.js';
+import type { ComputeTargetUseCases } from './compute-targets.js';
+import { mapComputeTarget, parseStoredHardware } from './compute-targets.js';
 
 function buildEngineNotes(hardware: SystemCapabilitiesResponse['hardware']): EngineCapability[] {
   const cudaAvailable = hardware?.cuda.available === true;
@@ -53,32 +49,36 @@ function buildEngineNotes(hardware: SystemCapabilitiesResponse['hardware']): Eng
   ];
 }
 
-export async function getSystemCapabilities(db: AppDatabase): Promise<SystemCapabilitiesResponse> {
-  const target = await getLocalComputeTarget(db);
-  const hardware = target ? parseStoredHardware(target.capabilitiesJson) : null;
-  const notes: string[] = [];
+export class SystemCapabilitiesUseCases {
+  constructor(private readonly computeTargets: ComputeTargetUseCases) {}
 
-  if (!target || !hardware) {
-    notes.push(
-      'Local compute target has not reported hardware yet. Start the worker heartbeat to refresh diagnostics.',
-    );
-  } else if (!hardware.cuda.available) {
-    notes.push(
-      hardware.cuda.reasonUnavailable ??
-        'CUDA is unavailable on this machine. Training will be limited to CPU/tiny-model paths.',
-    );
+  async getSystemCapabilities(): Promise<SystemCapabilitiesResponse> {
+    const target = await this.computeTargets.getLocalComputeTarget();
+    const hardware = target ? parseStoredHardware(target.capabilitiesJson) : null;
+    const notes: string[] = [];
+
+    if (!target || !hardware) {
+      notes.push(
+        'Local compute target has not reported hardware yet. Start the worker heartbeat to refresh diagnostics.',
+      );
+    } else if (!hardware.cuda.available) {
+      notes.push(
+        hardware.cuda.reasonUnavailable ??
+          'CUDA is unavailable on this machine. Training will be limited to CPU/tiny-model paths.',
+      );
+    }
+
+    if (hardware?.torch.available === false) {
+      notes.push(
+        'PyTorch is not installed for the worker. Install a CPU or CUDA PyTorch build before training phases.',
+      );
+    }
+
+    return {
+      hardware,
+      computeTarget: target ? mapComputeTarget(target) : null,
+      engines: buildEngineNotes(hardware),
+      notes,
+    };
   }
-
-  if (hardware?.torch.available === false) {
-    notes.push(
-      'PyTorch is not installed for the worker. Install a CPU or CUDA PyTorch build before training phases.',
-    );
-  }
-
-  return {
-    hardware,
-    computeTarget: target ? mapComputeTarget(target) : null,
-    engines: buildEngineNotes(hardware),
-    notes,
-  };
 }

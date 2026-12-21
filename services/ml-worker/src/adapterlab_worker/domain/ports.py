@@ -31,6 +31,16 @@ class JobStore(Protocol):
 
     def heartbeat(self, job_id: str, worker_id: str, lease_seconds: int) -> None: ...
 
+    def append_event(self, job_id: str, event_type: str, payload: dict[str, Any]) -> None: ...
+
+    def append_metric(
+        self,
+        job_id: str,
+        metric_name: str,
+        metric_value: float,
+        step: int | None = None,
+    ) -> None: ...
+
 
 class EventSink(Protocol):
     def append_event(self, job_id: str, event_type: str, payload: dict[str, Any]) -> None: ...
@@ -133,6 +143,13 @@ class TrainingEngine(Protocol):
         on_metric: Callable[[str, float, int | None], None],
         resolved_quantization: dict[str, Any] | None = None,
     ) -> Any: ...
+
+
+class WorkerStores(Protocol):
+    jobs: JobStore
+    training_runs: TrainingRunStore
+    evaluations: EvaluationStore
+    adapters: AdapterRegistry
 
 
 class EvaluationEnginePort(Protocol):

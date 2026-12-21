@@ -1,1 +1,1 @@
-export * from '../../application/system/disk.js';
+export { getDiskStatus } from '../../adapters/system/local-disk-probe.js';

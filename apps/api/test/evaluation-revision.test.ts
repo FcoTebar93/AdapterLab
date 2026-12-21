@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EvaluationValidationError,
   assertBaseRevisionCompatible,
-} from '../src/modules/evaluations/service.js';
+} from '../src/application/evaluations/evaluation-use-cases.js';
 
 describe('evaluation base revision gate', () => {
   it('allows matching revisions without compatibility mode', () => {

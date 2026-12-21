@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppConfig } from '../src/config.js';
-import { getDiskStatus } from '../src/modules/system/disk.js';
-import { runMaintenanceCleanup } from '../src/modules/system/maintenance.js';
+import { getDiskStatus } from '../src/adapters/system/local-disk-probe.js';
+import { LocalFilesystemArtifactStorage } from '../src/adapters/storage/local-filesystem-artifact-storage.js';
+import { MaintenanceUseCases } from '../src/application/system/maintenance.js';
+import { SystemClock } from '../src/domain/ports/clock.js';
 
 const tempDirs: string[] = [];
 
@@ -69,13 +71,21 @@ describe('runMaintenanceCleanup', () => {
     const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
     await utimes(staging, old, old);
 
-    const db = {
-      select: () => {
-        throw new Error('db should not be queried when purgeTerminalJobs is omitted');
+    const jobs = {
+      listTerminalOlderThan: async () => {
+        throw new Error('jobs should not be queried when purgeTerminalJobs is omitted');
       },
     };
+    const storage = new LocalFilesystemArtifactStorage(root);
 
-    const result = await runMaintenanceCleanup(db as never, baseConfig(root), { dryRun: true });
+    const result = await new MaintenanceUseCases(
+      jobs as never,
+      storage,
+      baseConfig(root),
+      new SystemClock(),
+    ).runMaintenanceCleanup({
+      dryRun: true,
+    });
     expect(result.dryRun).toBe(true);
     expect(result.stagingDirsRemoved).toBe(1);
     expect(result.stagingBytesFreed).toBeGreaterThan(0);
@@ -90,8 +100,16 @@ describe('runMaintenanceCleanup', () => {
     await writeFile(join(staging, 'blob.bin'), 'delete-me');
     const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
     await utimes(staging, old, old);
+    const storage = new LocalFilesystemArtifactStorage(root);
 
-    const result = await runMaintenanceCleanup({} as never, baseConfig(root), { dryRun: false });
+    const result = await new MaintenanceUseCases(
+      {} as never,
+      storage,
+      baseConfig(root),
+      new SystemClock(),
+    ).runMaintenanceCleanup({
+      dryRun: false,
+    });
     expect(result.dryRun).toBe(false);
     expect(result.stagingDirsRemoved).toBe(1);
     await expect(access(staging)).rejects.toThrow();

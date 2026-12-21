@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HardwareCapabilities } from '@adapterlab/contracts';
-import { evaluateQloraCapability } from '../src/modules/training/qlora-capability.js';
+import { evaluateQloraCapability } from '../src/domain/training/qlora-capability.js';
 
 function hardware(overrides: Partial<HardwareCapabilities> = {}): HardwareCapabilities {
   return {

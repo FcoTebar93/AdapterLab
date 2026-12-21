@@ -6,16 +6,15 @@ import shutil
 import sys
 from typing import Any
 
-import psycopg
-
 from adapterlab_worker.adapters.gpu_lock import FileGpuLock
-from adapterlab_worker.adapters.postgres_stores import (
-    PostgresAdapterRegistry,
-    PostgresJobStore,
-    PostgresTrainingRunStore,
-)
 from adapterlab_worker.contracts import TrainingJobSpec
-from adapterlab_worker.domain.ports import GpuLock, TrainingEngine
+from adapterlab_worker.domain.ports import (
+    AdapterRegistry,
+    GpuLock,
+    JobStore,
+    TrainingEngine,
+    TrainingRunStore,
+)
 from adapterlab_worker.gpu_lease import GpuLeaseError
 from adapterlab_worker.hardware import probe_hardware
 from adapterlab_worker.settings import WorkerSettings
@@ -65,21 +64,20 @@ def _classify_training_error(exc: Exception) -> tuple[str, str]:
 
 
 def execute_training_job(
-    conn: psycopg.Connection,
     settings: WorkerSettings,
     *,
     job_id: str,
     worker_id: str,
     payload: dict[str, Any],
+    jobs: JobStore,
+    training_runs: TrainingRunStore,
+    adapters: AdapterRegistry,
     engine: TrainingEngine | None = None,
     gpu_lock: GpuLock | None = None,
 ) -> None:
     spec = TrainingJobSpec.model_validate(payload)
     engine = engine or TransformersPeftSftEngine()
     gpu_lock = gpu_lock or FileGpuLock()
-    jobs = PostgresJobStore(conn)
-    training_runs = PostgresTrainingRunStore(conn)
-    adapters = PostgresAdapterRegistry(conn)
     environment = _environment_snapshot()
 
     training_runs.update_training_run(

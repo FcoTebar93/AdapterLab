@@ -1,7 +1,7 @@
 import type { AgentJobSummary, ComputeTarget } from '@adapterlab/contracts';
-import { eq } from 'drizzle-orm';
-import type { AppDatabase } from '../../db/client.js';
-import { jobs, type ComputeTargetRow, type JobRow } from '../../db/schema/index.js';
+import type { ComputeTargetRecord } from '../../domain/compute/compute-target-record.js';
+import type { JobRecord } from '../../domain/jobs/job-record.js';
+import type { JobRepository } from '../../domain/ports/job-repository.js';
 import { toIso } from '../../domain/shared/time.js';
 
 export class AgentValidationError extends Error {
@@ -18,7 +18,7 @@ export class AgentAuthError extends Error {
   }
 }
 
-export function mapComputeTargetFull(row: ComputeTargetRow): ComputeTarget {
+export function mapComputeTargetFull(row: ComputeTargetRecord): ComputeTarget {
   return {
     id: row.id,
     projectId: row.projectId ?? null,
@@ -34,7 +34,7 @@ export function mapComputeTargetFull(row: ComputeTargetRow): ComputeTarget {
   };
 }
 
-export function mapJobSummary(row: JobRow): AgentJobSummary {
+export function mapJobSummary(row: JobRecord): AgentJobSummary {
   return {
     id: row.id,
     projectId: row.projectId,
@@ -49,11 +49,11 @@ export function mapJobSummary(row: JobRow): AgentJobSummary {
 }
 
 export async function requireAgentJob(
-  db: AppDatabase,
-  agent: ComputeTargetRow,
+  jobs: JobRepository,
+  agent: ComputeTargetRecord,
   jobId: string,
-): Promise<JobRow> {
-  const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
+): Promise<JobRecord> {
+  const job = await jobs.findById(jobId);
   if (!job) throw new AgentValidationError(`Job not found: ${jobId}`);
   if (job.computeTargetId !== agent.id) {
     throw new AgentAuthError('Job is not assigned to this agent');

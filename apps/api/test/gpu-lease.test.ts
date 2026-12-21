@@ -7,7 +7,7 @@ import {
   acquireGpuLease,
   getGpuLease,
   releaseGpuLease,
-} from '../src/modules/deployments/gpu-lease.js';
+} from '../src/adapters/process/gpu-lease-fs.js';
 
 describe('GPU lease', () => {
   let dir: string;
