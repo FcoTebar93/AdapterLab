@@ -86,6 +86,18 @@ export const EvaluationJobSpecSchema = Type.Object(
         rootStorageKey: Type.String({ minLength: 1 }),
         expectedBaseModelId: Type.String({ minLength: 1 }),
         expectedBaseRevision: Type.String({ minLength: 1 }),
+        files: Type.Optional(
+          Type.Array(
+            Type.Object(
+              {
+                relativePath: Type.String({ minLength: 1 }),
+                checksumSha256: Type.String({ minLength: 64, maxLength: 64 }),
+                sizeBytes: Type.Integer({ minimum: 0 }),
+              },
+              { additionalProperties: false },
+            ),
+          ),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -167,6 +179,7 @@ export const CreateEvaluationRunRequestSchema = Type.Object(
     doSample: Type.Optional(Type.Boolean()),
     compatibilityMode: Type.Optional(Type.Boolean()),
     computeLoss: Type.Optional(Type.Boolean()),
+    computeTargetId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
   },
   { additionalProperties: false },
 );

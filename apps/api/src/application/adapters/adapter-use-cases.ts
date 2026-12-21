@@ -5,14 +5,27 @@ import type {
   AdapterVersion,
   AdapterVersionLineage,
 } from '@adapterlab/contracts';
+import { randomUUID } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import type { AdapterRecord, AdapterVersionRecord } from '../../domain/adapters/adapter-record.js';
 import type { AdapterRepository, AdapterVersionView } from '../../domain/ports/adapter-repository.js';
 import type { ArtifactStorage } from '../../domain/ports/artifact-storage.js';
+import type { BaseModelRepository } from '../../domain/ports/base-model-repository.js';
+import type { Clock } from '../../domain/ports/clock.js';
+import type { DeploymentRepository } from '../../domain/ports/deployment-repository.js';
 import type { ProjectRepository } from '../../domain/ports/project-repository.js';
+import type { UnitOfWork } from '../../domain/ports/unit-of-work.js';
 import { requireProject } from '../../domain/shared/project-guard.js';
 import { toIso } from '../../domain/shared/time.js';
-import { buildDeterministicZip, contentFingerprintForFiles, sha256Buffer } from '../../domain/adapters/zip.js';
+import { validatePeftImportFiles } from '../../domain/adapters/peft-import.js';
+import {
+  buildDeterministicZip,
+  contentFingerprintForFiles,
+  extractZipEntries,
+  sha256Buffer,
+} from '../../domain/adapters/zip.js';
+
+const ACTIVE_DEPLOYMENT_STATUSES = new Set(['QUEUED', 'STARTING', 'RUNNING', 'UNHEALTHY', 'STOPPING']);
 
 function collectPeftAdapterFiles<T extends { relativePath: string }>(files: T[]): T[] {
   return files.filter((file) => {
@@ -67,6 +80,15 @@ export class AdapterValidationError extends Error {
   }
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as { code?: string }).code === '23505',
+  );
+}
+
 function buildLineage(
   version: AdapterVersionRecord,
   model: { provider: string; modelId: string; revision: string } | null,
@@ -84,7 +106,7 @@ function buildLineage(
     baseModelRevision: model?.revision ?? manifest.baseModelRevision,
     seed: typeof manifest.seed === 'number' ? manifest.seed : null,
     quantizationMode: manifest.resolvedConfig?.quantizationMode ?? null,
-    preset: manifest.resolvedConfig?.preset ?? null,
+    preset: manifest.resolvedConfig?.preset ?? (manifest.imported ? 'IMPORTED' : null),
   };
 }
 
@@ -131,6 +153,10 @@ export class AdapterUseCases {
     private readonly projects: ProjectRepository,
     private readonly adapters: AdapterRepository,
     private readonly storage: ArtifactStorage,
+    private readonly models: BaseModelRepository,
+    private readonly deployments: DeploymentRepository,
+    private readonly unitOfWork: UnitOfWork,
+    private readonly clock: Clock,
   ) {}
 
   async listAdapters(projectId: string): Promise<Adapter[]> {
@@ -303,13 +329,195 @@ export class AdapterUseCases {
   }
 
   async tombstoneAdapterVersion(id: string): Promise<AdapterVersion> {
-    await this.getAdapterVersion(id);
+    const current = await this.adapters.findVersionById(id);
+    if (!current || current.version.status === 'DELETED') {
+      throw new AdapterVersionNotFoundError(id);
+    }
+
+    const projectDeployments = await this.deployments.listByProject(current.adapter.projectId);
+    const blocking = projectDeployments.find(
+      (item) => item.adapterVersionId === id && ACTIVE_DEPLOYMENT_STATUSES.has(item.status),
+    );
+    if (blocking) {
+      throw new AdapterValidationError(
+        `Adapter version is used by active deployment ${blocking.id} (${blocking.status}). Stop it before archiving.`,
+      );
+    }
+
+    const ownedArtifacts = await this.unitOfWork.ports.artifacts.listByOwner('ADAPTER_VERSION', id);
+    for (const artifact of ownedArtifacts) {
+      await this.storage.delete(artifact.storageKey);
+    }
+    if (ownedArtifacts.length > 0) {
+      await this.unitOfWork.ports.artifacts.deleteByOwner('ADAPTER_VERSION', id);
+    }
+
+    const rootKey = current.version.artifactManifestJson.rootStorageKey;
+    if (rootKey) {
+      const adapterRoot = this.storage.absolutePathFor(rootKey);
+      await this.storage.removeTree(adapterRoot);
+      await this.storage.removeTree(dirname(adapterRoot));
+    }
+
     await this.adapters.markDeleted(id);
     const row = await this.adapters.findVersionById(id);
     if (!row) {
       throw new AdapterVersionNotFoundError(id);
     }
     return mapView(row);
+  }
+
+  async importAdapterVersion(
+    projectId: string,
+    input: {
+      adapterName: string;
+      baseModelId: string;
+      description?: string | null;
+      zipBytes: Buffer;
+      maxUncompressedBytes: number;
+    },
+  ): Promise<AdapterVersion> {
+    await requireProject(this.projects, projectId, (message) => new AdapterValidationError(message));
+    const adapterName = input.adapterName.trim();
+    if (!adapterName) {
+      throw new AdapterValidationError('Adapter name is required');
+    }
+
+    const model = await this.models.findById(input.baseModelId);
+    if (!model) {
+      throw new AdapterValidationError(`Base model not found: ${input.baseModelId}`);
+    }
+
+    let extracted;
+    try {
+      extracted = extractZipEntries(input.zipBytes, {
+        maxUncompressedBytes: input.maxUncompressedBytes,
+      });
+    } catch (error) {
+      throw new AdapterValidationError(error instanceof Error ? error.message : 'Invalid adapter ZIP');
+    }
+
+    let validated;
+    try {
+      validated = validatePeftImportFiles(extracted, model.modelId);
+    } catch (error) {
+      throw new AdapterValidationError(error instanceof Error ? error.message : 'Invalid PEFT adapter');
+    }
+
+    const now = this.clock.now();
+    const adapterVersionId = randomUUID();
+    let adapterRoot: string | null = null;
+
+    const persistImport = async (): Promise<void> => {
+      await this.unitOfWork.transaction(async (ports) => {
+        const adapterRows = await ports.adapters.listByProjectRaw(projectId);
+        const existing = adapterRows.find((item) => item.name.toLowerCase() === adapterName.toLowerCase());
+        if (existing && existing.baseModelId !== model.id) {
+          throw new AdapterValidationError(
+            `Adapter "${existing.name}" is already bound to a different base model revision`,
+          );
+        }
+
+        const adapterId = existing?.id ?? randomUUID();
+        if (!existing) {
+          await ports.adapters.insert({
+            id: adapterId,
+            projectId,
+            name: adapterName,
+            description: input.description?.trim() || null,
+            baseModelId: model.id,
+            createdAt: now,
+            updatedAt: now,
+          });
+        } else {
+          await ports.adapters.touch(adapterId, now, model.id);
+        }
+
+        await ports.adapters.lockById(adapterId);
+        const versionNumber = await ports.adapters.nextVersionNumber(adapterId);
+        const rootStorageKey = `projects/${projectId}/adapters/${adapterId}/versions/${adapterVersionId}/adapter`;
+        adapterRoot = this.storage.absolutePathFor(rootStorageKey);
+        await this.storage.mkdirp(adapterRoot);
+
+        const artifactFiles: Array<{ relativePath: string; checksumSha256: string; sizeBytes: number }> =
+          [];
+        for (const file of validated.files) {
+          const target = join(adapterRoot, file.relativePath);
+          await this.storage.writeFile(target, file.data);
+          artifactFiles.push({
+            relativePath: file.relativePath,
+            checksumSha256: sha256Buffer(file.data),
+            sizeBytes: file.data.length,
+          });
+        }
+
+        const totalBytes = artifactFiles.reduce((sum, file) => sum + file.sizeBytes, 0);
+        await ports.adapters.insertVersion({
+          id: adapterVersionId,
+          adapterId,
+          versionNumber,
+          trainingRunId: null,
+          baseModelId: model.id,
+          adapterConfigJson: validated.adapterConfig,
+          trainingManifestJson: {
+            trainingRunId: null,
+            datasetVersionId: null,
+            datasetFingerprint: null,
+            baseModelId: model.id,
+            baseModelRevision: model.revision,
+            seed: null,
+            resolvedConfig: null,
+            environment: null,
+            softwareVersions: {},
+            imported: true,
+            source: 'PEFT_IMPORT',
+          },
+          artifactManifestJson: {
+            files: artifactFiles,
+            rootStorageKey,
+          },
+          status: 'READY',
+          totalBytes,
+          createdAt: now,
+        });
+
+        for (const file of artifactFiles) {
+          await ports.artifacts.insert({
+            id: randomUUID(),
+            projectId,
+            ownerType: 'ADAPTER_VERSION',
+            ownerId: adapterVersionId,
+            kind: 'ADAPTER_FILE',
+            storageKey: `${rootStorageKey}/${file.relativePath}`,
+            filename: file.relativePath,
+            contentType: null,
+            format: null,
+            checksumSha256: file.checksumSha256,
+            sizeBytes: file.sizeBytes,
+            createdAt: now,
+          });
+        }
+      });
+    };
+
+    try {
+      try {
+        await persistImport();
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        if (adapterRoot) await this.storage.removeTree(dirname(adapterRoot));
+        adapterRoot = null;
+        await persistImport();
+      }
+    } catch (error) {
+      if (adapterRoot) await this.storage.removeTree(dirname(adapterRoot));
+      if (isUniqueViolation(error)) {
+        throw new AdapterValidationError('Could not allocate a unique adapter version; retry the import');
+      }
+      throw error;
+    }
+
+    return this.getAdapterVersion(adapterVersionId);
   }
 
   async verifyFolderChecksums(folderPath: string, version: AdapterVersion): Promise<boolean> {

@@ -9,6 +9,7 @@ from adapterlab_worker.training.engine import TransformersPeftSftEngine
 
 from adapterlab_remote_agent import __version__
 from adapterlab_remote_agent.client import AgentApiClient
+from adapterlab_remote_agent.evaluation_runner import run_evaluation_job
 from adapterlab_remote_agent.settings import AgentSettings
 from adapterlab_remote_agent.training_runner import run_training_job
 
@@ -54,12 +55,14 @@ def main(argv: list[str] | None = None) -> int:
             kind = str(job.get("kind"))
             if kind == "TRAINING":
                 run_training_job(client, job=job, data_dir=settings.data_dir, engine=engine)
+            elif kind == "EVALUATION":
+                run_evaluation_job(client, job=job, data_dir=settings.data_dir)
             else:
                 client.update_status(
                     str(job["id"]),
                     "FAILED",
                     error_code="UNSUPPORTED_JOB_KIND",
-                    error_message=f"Remote agent v1 only executes TRAINING (got {kind})",
+                    error_message=f"Remote agent v1 executes TRAINING and EVALUATION (got {kind})",
                 )
 
             if settings.once:

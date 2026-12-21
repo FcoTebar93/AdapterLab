@@ -1,15 +1,21 @@
 import type {
+  AgentEvaluationRunUpdate,
   AgentHeartbeatRequest,
   AgentJobSummary,
   AgentRegisterAdapterRequest,
   AgentRegisterAdapterResponse,
+  AgentRegisterEvaluationReportRequest,
+  AgentRegisterEvaluationReportResponse,
   AgentTrainingRunUpdate,
   ArtifactGrant,
   ComputeTarget,
   CreateArtifactGrantRequest,
+  EvaluationSummary,
   RegisterRemoteAgentRequest,
   RegisterRemoteAgentResponse,
 } from '@adapterlab/contracts';
+import { EvaluationSummarySchema } from '@adapterlab/contracts';
+import { Value } from '@sinclair/typebox/value';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -458,6 +464,95 @@ export class AgentUseCases {
       versionNumber,
       totalBytes: input.totalBytes,
       rootStorageKey,
+    };
+  }
+
+  async updateAgentEvaluationRun(
+    agent: ComputeTargetRecord,
+    evaluationRunId: string,
+    input: AgentEvaluationRunUpdate,
+  ): Promise<void> {
+    const run = await this.unitOfWork.ports.evaluations.findById(evaluationRunId);
+    if (!run) throw new AgentValidationError(`Evaluation run not found: ${evaluationRunId}`);
+    if (!run.jobId) throw new AgentValidationError('Evaluation run has no job');
+    await requireAgentJob(this.unitOfWork.ports.jobs, agent, run.jobId);
+
+    const now = this.clock.now();
+    const summary =
+      input.summary === undefined
+        ? run.summaryJson
+        : input.summary === null
+          ? null
+          : (input.summary as EvaluationSummary);
+    await this.unitOfWork.ports.evaluations.update(evaluationRunId, {
+      status: input.status,
+      summaryJson: summary,
+      failureCode: input.failureCode ?? run.failureCode,
+      failureMessage: input.failureMessage ?? run.failureMessage,
+      startedAt: input.started ? (run.startedAt ?? now) : run.startedAt,
+      finishedAt: input.finished ? now : run.finishedAt,
+      updatedAt: now,
+    });
+  }
+
+  async registerEvaluationReportFromAgent(
+    agent: ComputeTargetRecord,
+    input: AgentRegisterEvaluationReportRequest,
+  ): Promise<AgentRegisterEvaluationReportResponse> {
+    const job = await requireAgentJob(this.unitOfWork.ports.jobs, agent, input.jobId);
+    if (job.kind !== 'EVALUATION') {
+      throw new AgentValidationError('Job is not an evaluation');
+    }
+    const run = await this.unitOfWork.ports.evaluations.findById(input.evaluationRunId);
+    if (!run) throw new AgentValidationError('Evaluation run not found');
+    if (run.jobId !== job.id) {
+      throw new AgentValidationError('Evaluation run does not belong to this job');
+    }
+    if (run.reportArtifactId) {
+      return {
+        artifactId: run.reportArtifactId,
+        evaluationRunId: run.id,
+        reportKey: input.reportKey,
+      };
+    }
+
+    assertStorageKeyBelongsToJobProject(job.projectId, input.reportKey);
+    const hashed = await this.storage.checksumLocalFile(this.storage.absolutePathFor(input.reportKey));
+    if (hashed.checksum !== input.checksumSha256 || hashed.sizeBytes !== input.sizeBytes) {
+      throw new AgentValidationError('Evaluation report checksum/size mismatch');
+    }
+    if (!Value.Check(EvaluationSummarySchema, input.summary)) {
+      throw new AgentValidationError('Evaluation summary is invalid');
+    }
+
+    const now = this.clock.now();
+    const artifactId = randomUUID();
+    await this.unitOfWork.transaction(async (ports) => {
+      await ports.artifacts.insert({
+        id: artifactId,
+        projectId: job.projectId,
+        ownerType: 'EVALUATION_RUN',
+        ownerId: run.id,
+        kind: 'EVALUATION_REPORT',
+        storageKey: input.reportKey,
+        filename: 'report.jsonl',
+        contentType: 'application/x-ndjson',
+        format: 'jsonl',
+        checksumSha256: input.checksumSha256,
+        sizeBytes: input.sizeBytes,
+        createdAt: now,
+      });
+      await ports.evaluations.update(run.id, {
+        summaryJson: input.summary as EvaluationSummary,
+        reportArtifactId: artifactId,
+        updatedAt: now,
+      });
+    });
+
+    return {
+      artifactId,
+      evaluationRunId: run.id,
+      reportKey: input.reportKey,
     };
   }
 }

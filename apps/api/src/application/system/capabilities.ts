@@ -17,7 +17,7 @@ function buildEngineNotes(hardware: SystemCapabilitiesResponse['hardware']): Eng
       available: torchAvailable,
       notes: torchAvailable
         ? cudaAvailable
-          ? 'PyTorch detected with CUDA — GPU LoRA training will be preferred in later phases.'
+          ? 'PyTorch detected with CUDA — GPU LoRA/QLoRA training is available for registry-approved models.'
           : 'PyTorch detected without CUDA — CPU/tiny-model path only until a GPU is available.'
         : offlineReason ??
           (hardware?.torch.available === false
@@ -43,7 +43,7 @@ function buildEngineNotes(hardware: SystemCapabilitiesResponse['hardware']): Eng
       label: 'Local Transformers + PEFT inference',
       available: torchAvailable,
       notes: torchAvailable
-        ? 'Inference runtime skeleton is present; full serving arrives in a later phase.'
+        ? 'Local Transformers + PEFT chat runtime is available for READY adapter versions.'
         : 'Requires PyTorch in the worker/runtime environment.',
     },
   ];

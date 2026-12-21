@@ -35,6 +35,9 @@ export function EvaluationsPage() {
     setCompatibilityMode,
     computeLoss,
     setComputeLoss,
+    computeTargets,
+    computeTargetId,
+    setComputeTargetId,
     error,
     message,
     busy,
@@ -153,6 +156,19 @@ export function EvaluationsPage() {
                 onChange={(e) => setComputeLoss(e.target.checked)}
               />
               Compute reference loss when available
+            </label>
+            <label>
+              {t('evaluations.compute')}
+              <select
+                value={computeTargetId}
+                onChange={(e) => setComputeTargetId(e.target.value)}
+              >
+                {computeTargets.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {item.providerType} · {item.status}
+                  </option>
+                ))}
+              </select>
             </label>
             <button type="submit" disabled={busy || !adapterVersionId || !datasetVersionId}>
               {busy ? t('common.loading') : t('evaluations.create')}

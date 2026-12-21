@@ -106,6 +106,10 @@ export class DrizzleAdapterRepository implements AdapterRepository {
     await this.db.update(adapters).set({ updatedAt, baseModelId }).where(eq(adapters.id, id));
   }
 
+  async lockById(id: string): Promise<void> {
+    await this.db.select({ id: adapters.id }).from(adapters).where(eq(adapters.id, id)).for('update');
+  }
+
   async listVersionSummaries(
     adapterId: string,
   ): Promise<Array<{ versionNumber: number; status: string }>> {

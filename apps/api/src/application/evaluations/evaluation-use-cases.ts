@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import type { AdapterRepository } from '../../domain/ports/adapter-repository.js';
 import type { ArtifactStorage } from '../../domain/ports/artifact-storage.js';
 import type { Clock } from '../../domain/ports/clock.js';
+import type { ComputeTargetRepository } from '../../domain/ports/compute-target-repository.js';
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.js';
 import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.js';
 import type { ProjectRepository } from '../../domain/ports/project-repository.js';
@@ -97,6 +98,7 @@ export class EvaluationUseCases {
     private readonly adapters: AdapterRepository,
     private readonly datasets: DatasetRepository,
     private readonly evaluations: EvaluationRepository,
+    private readonly computeTargets: ComputeTargetRepository,
     private readonly storage: ArtifactStorage,
     private readonly unitOfWork: UnitOfWork,
     private readonly clock: Clock,
@@ -180,10 +182,43 @@ export class EvaluationUseCases {
       throw new EvaluationValidationError('Evaluation dataset has no rows');
     }
 
+    let resolvedComputeTargetId = input.computeTargetId ?? null;
+    let dispatchToLocalQueue = true;
+    if (resolvedComputeTargetId) {
+      const target = await this.computeTargets.findById(resolvedComputeTargetId);
+      if (!target) {
+        throw new EvaluationValidationError(`Compute target not found: ${resolvedComputeTargetId}`);
+      }
+      if (target.revokedAt || target.status === 'REVOKED') {
+        throw new EvaluationValidationError('Compute target is revoked');
+      }
+      if (target.providerType === 'REMOTE_AGENT') {
+        if (target.status === 'OFFLINE' || target.status === 'DISABLED') {
+          throw new EvaluationValidationError(
+            `Remote agent is ${target.status}. Wait for heartbeat before queueing remote jobs.`,
+          );
+        }
+        dispatchToLocalQueue = false;
+      } else if (target.providerType === 'LOCAL') {
+        const local = await this.computeTargets.getLocal();
+        if (!local || local.id !== target.id) {
+          throw new EvaluationValidationError('Invalid local compute target');
+        }
+      }
+    } else {
+      const local = await this.computeTargets.getLocal();
+      resolvedComputeTargetId = local?.id ?? null;
+    }
+
     const evaluationRunId = randomUUID();
     const jobId = randomUUID();
     const now = this.clock.now();
     const reportKey = `projects/${projectId}/evaluations/${evaluationRunId}/report.jsonl`;
+    const adapterFiles = adapterVersion.version.artifactManifestJson.files.map((file) => ({
+      relativePath: file.relativePath,
+      checksumSha256: file.checksumSha256,
+      sizeBytes: file.sizeBytes,
+    }));
 
     const jobSpec: EvaluationJobSpec = {
       schemaVersion: 1,
@@ -205,6 +240,7 @@ export class EvaluationUseCases {
         rootStorageKey: adapterVersion.version.artifactManifestJson.rootStorageKey,
         expectedBaseModelId: adapterVersion.version.trainingManifestJson.baseModelId,
         expectedBaseRevision: trainedRevision,
+        files: adapterFiles,
       },
       dataset: {
         datasetId: dataset.dataset.id,
@@ -229,6 +265,7 @@ export class EvaluationUseCases {
         attempt: 0,
         maxAttempts: 2,
         idempotencyKey: `evaluation:${evaluationRunId}`,
+        computeTargetId: resolvedComputeTargetId,
         createdAt: now,
         updatedAt: now,
       });
@@ -239,22 +276,27 @@ export class EvaluationUseCases {
         sequence: 1,
         payloadJson: {
           status: 'QUEUED',
-          message: 'Evaluation job queued',
+          message: dispatchToLocalQueue
+            ? 'Evaluation job queued for local worker'
+            : 'Evaluation job queued for remote agent',
           evaluationRunId,
+          computeTargetId: resolvedComputeTargetId,
         },
       });
 
-      await ports.outbox.insert({
-        aggregateType: 'JOB',
-        aggregateId: jobId,
-        eventType: 'JOB_SUBMITTED',
-        payloadJson: {
-          jobId,
-          schemaVersion: 1,
-          createdAt: now.toISOString(),
+      if (dispatchToLocalQueue) {
+        await ports.outbox.insert({
+          aggregateType: 'JOB',
+          aggregateId: jobId,
           eventType: 'JOB_SUBMITTED',
-        },
-      });
+          payloadJson: {
+            jobId,
+            schemaVersion: 1,
+            createdAt: now.toISOString(),
+            eventType: 'JOB_SUBMITTED',
+          },
+        });
+      }
 
       await ports.evaluations.insert({
         id: evaluationRunId,

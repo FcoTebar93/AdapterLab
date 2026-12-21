@@ -150,15 +150,17 @@ export type AdapterArtifactManifest = {
 };
 
 export type AdapterTrainingManifest = {
-  trainingRunId: string;
-  datasetVersionId: string;
-  datasetFingerprint: string;
+  trainingRunId: string | null;
+  datasetVersionId: string | null;
+  datasetFingerprint: string | null;
   baseModelId: string;
   baseModelRevision: string;
-  seed: number;
-  resolvedConfig: TrainingRunConfig;
+  seed: number | null;
+  resolvedConfig: TrainingRunConfig | null;
   environment: TrainingEnvironment | null;
   softwareVersions: Record<string, string | null>;
+  imported?: boolean;
+  source?: string;
 };
 
 export const adapterVersions = pgTable(

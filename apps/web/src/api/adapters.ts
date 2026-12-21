@@ -42,6 +42,35 @@ export async function exportAdapterFolder(
   );
 }
 
+export async function importAdapterVersion(
+  projectId: string,
+  input: { adapterName: string; baseModelId: string; description?: string; file: File },
+): Promise<AdapterVersion> {
+  const form = new FormData();
+  form.append('file', input.file);
+  form.append('adapterName', input.adapterName);
+  form.append('baseModelId', input.baseModelId);
+  if (input.description) {
+    form.append('description', input.description);
+  }
+  const response = await fetch(`${getApiBaseUrl()}/api/v1/projects/${projectId}/adapters/import`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+    body: form,
+  });
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const payload = (await response.json()) as { message?: string; error?: string };
+      detail = payload.message || payload.error || detail;
+    } catch {
+      detail = `HTTP ${response.status}`;
+    }
+    throw new Error(detail);
+  }
+  return (await response.json()) as AdapterVersion;
+}
+
 export async function tombstoneAdapterVersion(id: string): Promise<AdapterVersion> {
   return apiFetch<AdapterVersion>(`/api/v1/adapter-versions/${id}`, {
     method: 'DELETE',

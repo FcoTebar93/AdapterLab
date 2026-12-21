@@ -1,6 +1,7 @@
 import type {
   Adapter,
   AdapterVersion,
+  ComputeTarget,
   Dataset,
   DatasetVersion,
   EvaluationReportResponse,
@@ -8,6 +9,7 @@ import type {
 } from '@adapterlab/contracts';
 import { useEffect, useState, type FormEvent } from 'react';
 import { listAdapterVersions, listAdapters } from '../../api/adapters';
+import { listComputeTargets } from '../../api/agents';
 import { listDatasetVersions, listDatasets } from '../../api/datasets';
 import {
   createEvaluationRun,
@@ -35,6 +37,8 @@ export function useEvaluationWorkspace() {
   const [seed, setSeed] = useState('42');
   const [compatibilityMode, setCompatibilityMode] = useState(false);
   const [computeLoss, setComputeLoss] = useState(false);
+  const [computeTargets, setComputeTargets] = useState<ComputeTarget[]>([]);
+  const [computeTargetId, setComputeTargetId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,14 +52,21 @@ export function useEvaluationWorkspace() {
       setSelectedRunId(null);
       return;
     }
-    const [runItems, adapterItems, datasetItems] = await Promise.all([
+    const [runItems, adapterItems, datasetItems, targets] = await Promise.all([
       listEvaluationRuns(selectedId, undefined, signal),
       listAdapters(selectedId, signal),
       listDatasets(selectedId, signal),
+      listComputeTargets(signal),
     ]);
     setRuns(runItems);
     setAdapters(adapterItems);
     setDatasets(datasetItems);
+    const usable = targets.filter((item) => item.status !== 'REVOKED');
+    setComputeTargets(usable);
+    if (!computeTargetId) {
+      const local = usable.find((item) => item.providerType === 'LOCAL');
+      setComputeTargetId(local?.id ?? usable[0]?.id ?? '');
+    }
     if (selectedRunId && runItems.some((item) => item.id === selectedRunId)) return;
     setSelectedRunId(runItems[0]?.id ?? null);
   }
@@ -152,6 +163,7 @@ export function useEvaluationWorkspace() {
         doSample: false,
         compatibilityMode,
         computeLoss,
+        computeTargetId: computeTargetId || null,
       });
       setMessage(`Evaluation queued (${run.id.slice(0, 8)}…)`);
       await refresh();
@@ -192,6 +204,9 @@ export function useEvaluationWorkspace() {
     setCompatibilityMode,
     computeLoss,
     setComputeLoss,
+    computeTargets,
+    computeTargetId,
+    setComputeTargetId,
     error,
     message,
     busy,

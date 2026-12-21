@@ -137,7 +137,7 @@ export class ModelUseCases {
   async resolveModel(input: ResolveModelRequest): Promise<ResolveModelResponse> {
     const provider = input.provider ?? 'HUGGING_FACE';
     if (provider !== 'HUGGING_FACE') {
-      throw new ModelServiceError('Only HUGGING_FACE provider is supported in Phase 1');
+      throw new ModelServiceError('Only HUGGING_FACE provider is supported in AdapterLab v1');
     }
 
     const modelId = input.modelId.trim();

@@ -27,6 +27,7 @@
     "db:generate": "pnpm --filter @adapterlab/api db:generate",
     "db:migrate": "pnpm --filter @adapterlab/api db:migrate",
     "test:py": "uv run pytest",
+    "test:gpu": "uv run pytest -m gpu",
     "lint:py": "uv run ruff check ."
   },
   "devDependencies": {

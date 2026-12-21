@@ -32,6 +32,8 @@ class AgentApi(Protocol):
 
     def update_training_run(self, training_run_id: str, body: dict[str, Any]) -> None: ...
 
+    def update_evaluation_run(self, evaluation_run_id: str, body: dict[str, Any]) -> None: ...
+
     def create_grant(
         self,
         *,
@@ -47,6 +49,8 @@ class AgentApi(Protocol):
     def upload_grant(self, transfer_url: str, source: Path) -> dict[str, Any]: ...
 
     def register_adapter(self, body: dict[str, Any]) -> dict[str, Any]: ...
+
+    def register_evaluation_report(self, body: dict[str, Any]) -> dict[str, Any]: ...
 
 
 class TrainingEngine(Protocol):

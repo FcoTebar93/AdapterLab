@@ -1,5 +1,6 @@
 import {
   AgentClaimJobResponseSchema,
+  AgentEvaluationRunUpdateSchema,
   AgentHeartbeatRequestSchema,
   AgentHeartbeatResponseSchema,
   AgentJobEventRequestSchema,
@@ -7,6 +8,8 @@ import {
   AgentMetricRequestSchema,
   AgentRegisterAdapterRequestSchema,
   AgentRegisterAdapterResponseSchema,
+  AgentRegisterEvaluationReportRequestSchema,
+  AgentRegisterEvaluationReportResponseSchema,
   AgentTrainingRunUpdateSchema,
   ArtifactGrantSchema,
   ComputeTargetListResponseSchema,
@@ -165,6 +168,37 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       return mapAgentError(app, error);
     }
   });
+
+  app.post('/agent/evaluation-runs/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      const agent = await requireAgent(request);
+      const body = parseWithSchema(AgentEvaluationRunUpdateSchema, request.body);
+      await app.container.agents.updateAgentEvaluationRun(agent, id, body);
+      return reply.code(204).send();
+    } catch (error) {
+      return mapAgentError(app, error);
+    }
+  });
+
+  app.post(
+    '/agent/evaluations/register-report',
+    {
+      schema: {
+        response: { 201: AgentRegisterEvaluationReportResponseSchema },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const agent = await requireAgent(request);
+        const body = parseWithSchema(AgentRegisterEvaluationReportRequestSchema, request.body);
+        const result = await app.container.agents.registerEvaluationReportFromAgent(agent, body);
+        return reply.code(201).send(result);
+      } catch (error) {
+        return mapAgentError(app, error);
+      }
+    },
+  );
 
   app.post('/agent/training-runs/:id', async (request, reply) => {
     const { id } = request.params as { id: string };

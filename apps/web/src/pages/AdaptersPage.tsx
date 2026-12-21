@@ -1,12 +1,14 @@
-import type { Adapter, AdapterVersion } from '@adapterlab/contracts';
-import { useEffect, useState } from 'react';
+import type { Adapter, AdapterVersion, BaseModel } from '@adapterlab/contracts';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   adapterZipDownloadUrl,
   exportAdapterFolder,
+  importAdapterVersion,
   listAdapterVersions,
   listAdapters,
   tombstoneAdapterVersion,
 } from '../api/adapters';
+import { listResolvedModels } from '../api/models';
 import { Banner } from '../components/Banner';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState } from '../components/EmptyState';
@@ -26,6 +28,11 @@ export function AdaptersPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingTombstone, setPendingTombstone] = useState(false);
+  const [models, setModels] = useState<BaseModel[]>([]);
+  const [importName, setImportName] = useState('imported-adapter');
+  const [importModelId, setImportModelId] = useState('');
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importFileKey, setImportFileKey] = useState(0);
 
   const selectedVersion = versions.find((item) => item.id === selectedVersionId) ?? null;
 
@@ -36,8 +43,13 @@ export function AdaptersPage() {
       setVersions([]);
       return;
     }
-    const items = await listAdapters(selectedId, signal);
+    const [items, resolved] = await Promise.all([
+      listAdapters(selectedId, signal),
+      listResolvedModels(signal),
+    ]);
     setAdapters(items);
+    setModels(resolved);
+    setImportModelId((current) => current || resolved[0]?.id || '');
     if (selectedAdapterId && items.some((item) => item.id === selectedAdapterId)) return;
     setSelectedAdapterId(items[0]?.id ?? null);
   }
@@ -86,6 +98,30 @@ export function AdaptersPage() {
     }
   }
 
+  async function onImport(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedId || !importFile || !importModelId) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const version = await importAdapterVersion(selectedId, {
+        adapterName: importName.trim(),
+        baseModelId: importModelId,
+        file: importFile,
+      });
+      setMessage(`Imported ${version.adapterName} v${version.versionNumber}`);
+      setImportFile(null);
+      setImportFileKey((current) => current + 1);
+      await refreshAdapters();
+      setSelectedAdapterId(version.adapterId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function onConfirmTombstone() {
     if (!selectedVersion) return;
     setBusy(true);
@@ -93,7 +129,7 @@ export function AdaptersPage() {
     try {
       await tombstoneAdapterVersion(selectedVersion.id);
       setPendingTombstone(false);
-      setMessage('Adapter version marked DELETED');
+      setMessage('Adapter version archived and artifacts removed');
       if (selectedAdapterId) {
         const items = await listAdapterVersions(selectedAdapterId);
         setVersions(items);
@@ -114,6 +150,52 @@ export function AdaptersPage() {
 
         {error ? <Banner tone="error">{error}</Banner> : null}
         {message ? <Banner tone="ok">{message}</Banner> : null}
+
+        <section className="panel">
+          <div className="panel-header">
+            <h2>{t('adapters.importTitle')}</h2>
+          </div>
+          <p className="muted">{t('adapters.importLede')}</p>
+          <form className="stack-form" onSubmit={(event) => void onImport(event)}>
+            <label>
+              {t('adapters.importName')}
+              <input
+                value={importName}
+                onChange={(e) => setImportName(e.target.value)}
+                required
+                maxLength={160}
+              />
+            </label>
+            <label>
+              {t('adapters.importModel')}
+              <select
+                value={importModelId}
+                onChange={(e) => setImportModelId(e.target.value)}
+                required
+              >
+                <option value="">Select pinned model</option>
+                {models.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.modelId}@{model.revision.slice(0, 8)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t('adapters.importFile')}
+              <input
+                key={importFileKey}
+                type="file"
+                accept=".zip,application/zip"
+                onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
+                required
+              />
+            </label>
+            <button type="submit" disabled={busy || !importFile || !importModelId}>
+              {busy ? t('common.loading') : t('adapters.importSubmit')}
+            </button>
+          </form>
+        </section>
 
         <section className="panel">
           <div className="panel-header">

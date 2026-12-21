@@ -211,6 +211,39 @@ export const AgentRegisterAdapterRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const AgentEvaluationRunUpdateSchema = Type.Object(
+  {
+    status: Type.String({ minLength: 1 }),
+    summary: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
+    failureCode: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    failureMessage: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    started: Type.Optional(Type.Boolean()),
+    finished: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);
+
+export const AgentRegisterEvaluationReportRequestSchema = Type.Object(
+  {
+    jobId: Type.String({ minLength: 1 }),
+    evaluationRunId: Type.String({ minLength: 1 }),
+    reportKey: Type.String({ minLength: 1 }),
+    checksumSha256: Type.String({ minLength: 64, maxLength: 64 }),
+    sizeBytes: Type.Integer({ minimum: 0 }),
+    summary: Type.Record(Type.String(), Type.Unknown()),
+  },
+  { additionalProperties: false },
+);
+
+export const AgentRegisterEvaluationReportResponseSchema = Type.Object(
+  {
+    artifactId: Type.String({ minLength: 1 }),
+    evaluationRunId: Type.String({ minLength: 1 }),
+    reportKey: Type.String({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
 export const AgentRegisterAdapterResponseSchema = Type.Object(
   {
     adapterId: Type.String({ minLength: 1 }),
@@ -241,3 +274,10 @@ export type ArtifactGrant = Static<typeof ArtifactGrantSchema>;
 export type AgentTrainingRunUpdate = Static<typeof AgentTrainingRunUpdateSchema>;
 export type AgentRegisterAdapterRequest = Static<typeof AgentRegisterAdapterRequestSchema>;
 export type AgentRegisterAdapterResponse = Static<typeof AgentRegisterAdapterResponseSchema>;
+export type AgentEvaluationRunUpdate = Static<typeof AgentEvaluationRunUpdateSchema>;
+export type AgentRegisterEvaluationReportRequest = Static<
+  typeof AgentRegisterEvaluationReportRequestSchema
+>;
+export type AgentRegisterEvaluationReportResponse = Static<
+  typeof AgentRegisterEvaluationReportResponseSchema
+>;

@@ -75,4 +75,28 @@ export class DrizzleEvaluationRepository implements EvaluationRepository {
     if (!row) throw new Error('Failed to persist evaluation run');
     return mapRow(row);
   }
+
+  async update(
+    id: string,
+    patch: Partial<
+      Pick<
+        EvaluationRunRecord,
+        | 'status'
+        | 'summaryJson'
+        | 'reportArtifactId'
+        | 'startedAt'
+        | 'finishedAt'
+        | 'failureCode'
+        | 'failureMessage'
+        | 'updatedAt'
+      >
+    >,
+  ): Promise<EvaluationRunRecord | null> {
+    const [row] = await this.db
+      .update(evaluationRuns)
+      .set(patch)
+      .where(eq(evaluationRuns.id, id))
+      .returning();
+    return row ? mapRow(row) : null;
+  }
 }

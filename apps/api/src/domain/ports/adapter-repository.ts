@@ -22,7 +22,7 @@ export type AdapterVersionInsert = {
   id: string;
   adapterId: string;
   versionNumber: number;
-  trainingRunId: string;
+  trainingRunId: string | null;
   baseModelId: string;
   adapterConfigJson: Record<string, unknown>;
   trainingManifestJson: AdapterTrainingManifestRecord;
@@ -46,6 +46,7 @@ export interface AdapterRepository {
     updatedAt: Date;
   }): Promise<void>;
   touch(id: string, updatedAt: Date, baseModelId: string): Promise<void>;
+  lockById(id: string): Promise<void>;
   listVersionSummaries(adapterId: string): Promise<Array<{ versionNumber: number; status: string }>>;
   versionStats(adapterId: string): Promise<{ versionCount: number; latestVersion: number | null }>;
   listVersions(adapterId: string): Promise<AdapterVersionView[]>;

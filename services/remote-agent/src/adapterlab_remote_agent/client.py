@@ -74,6 +74,13 @@ class AgentApiClient:
         response = self._client.post(f"/api/v1/agent/training-runs/{training_run_id}", json=body)
         response.raise_for_status()
 
+    def update_evaluation_run(self, evaluation_run_id: str, body: dict[str, Any]) -> None:
+        response = self._client.post(
+            f"/api/v1/agent/evaluation-runs/{evaluation_run_id}",
+            json=body,
+        )
+        response.raise_for_status()
+
     def create_grant(
         self,
         *,
@@ -116,5 +123,10 @@ class AgentApiClient:
 
     def register_adapter(self, body: dict[str, Any]) -> dict[str, Any]:
         response = self._client.post("/api/v1/agent/adapters/register", json=body)
+        response.raise_for_status()
+        return response.json()
+
+    def register_evaluation_report(self, body: dict[str, Any]) -> dict[str, Any]:
+        response = self._client.post("/api/v1/agent/evaluations/register-report", json=body)
         response.raise_for_status()
         return response.json()

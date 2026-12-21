@@ -23,4 +23,20 @@ export interface EvaluationRepository {
   ): Promise<EvaluationRunRecord[]>;
   findById(id: string): Promise<EvaluationRunRecord | null>;
   insert(values: EvaluationRunInsert): Promise<EvaluationRunRecord>;
+  update(
+    id: string,
+    patch: Partial<
+      Pick<
+        EvaluationRunRecord,
+        | 'status'
+        | 'summaryJson'
+        | 'reportArtifactId'
+        | 'startedAt'
+        | 'finishedAt'
+        | 'failureCode'
+        | 'failureMessage'
+        | 'updatedAt'
+      >
+    >,
+  ): Promise<EvaluationRunRecord | null>;
 }

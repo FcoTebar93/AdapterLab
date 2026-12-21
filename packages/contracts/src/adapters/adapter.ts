@@ -115,6 +115,15 @@ export const AdapterExportResultSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const ImportAdapterRequestFieldsSchema = Type.Object(
+  {
+    adapterName: Type.String({ minLength: 1, maxLength: 160 }),
+    baseModelId: Type.String({ minLength: 1 }),
+    description: Type.Optional(Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])),
+  },
+  { additionalProperties: false },
+);
+
 export type AdapterVersionStatus = Static<typeof AdapterVersionStatusSchema>;
 export type AdapterArtifactFile = Static<typeof AdapterArtifactFileSchema>;
 export type AdapterArtifactManifest = Static<typeof AdapterArtifactManifestSchema>;
@@ -125,3 +134,4 @@ export type AdapterVersion = Static<typeof AdapterVersionSchema>;
 export type AdapterVersionListResponse = Static<typeof AdapterVersionListResponseSchema>;
 export type AdapterExportFormat = Static<typeof AdapterExportFormatSchema>;
 export type AdapterExportResult = Static<typeof AdapterExportResultSchema>;
+export type ImportAdapterRequestFields = Static<typeof ImportAdapterRequestFieldsSchema>;

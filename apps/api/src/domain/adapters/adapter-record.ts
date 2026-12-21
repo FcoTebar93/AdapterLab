@@ -2,15 +2,17 @@ import type { AdapterArtifactManifest, TrainingRunConfig } from '@adapterlab/con
 import type { TrainingEnvironmentRecord } from '../training/training-record.js';
 
 export type AdapterTrainingManifestRecord = {
-  trainingRunId: string;
-  datasetVersionId: string;
-  datasetFingerprint: string;
+  trainingRunId: string | null;
+  datasetVersionId: string | null;
+  datasetFingerprint: string | null;
   baseModelId: string;
   baseModelRevision: string;
-  seed: number;
-  resolvedConfig: TrainingRunConfig;
+  seed: number | null;
+  resolvedConfig: TrainingRunConfig | null;
   environment: TrainingEnvironmentRecord | null;
   softwareVersions: Record<string, string | null>;
+  imported?: boolean;
+  source?: string;
 };
 
 export type AdapterRecord = {
